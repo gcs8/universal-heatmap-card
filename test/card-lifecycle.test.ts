@@ -6,7 +6,7 @@ import { estimateCanvasHeight, estimateCardChromeHeight, sectionSpanHeight } fro
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetHeatmapRequestQueueForTests, scheduleHeatmapRequest } from "../src/data/request-queue";
 import { buildScale } from "../src/scale";
-import type { BucketValue, HeatmapRenderLayout, HomeAssistant, NormalizedConfig, ProviderResult, ScaleModel, TooltipState } from "../src/types";
+import type { BucketValue, HeatmapCardConfig, HeatmapRenderLayout, HomeAssistant, NormalizedConfig, ProviderResult, ScaleModel, TooltipState } from "../src/types";
 
 vi.mock("../src/data/provider", () => ({ fetchHeatmapBuckets: vi.fn() }));
 const { fetchHeatmapBuckets } = await import("../src/data/provider");
@@ -1095,4 +1095,36 @@ it("displays the cell limit warning with an empty grid on load and cache hit", a
     expect(ctx.fillRect).not.toHaveBeenCalled();
   }
   expect(fetchHeatmapBuckets).toHaveBeenCalledTimes(1);
+});
+
+describe("editor and card title", () => {
+  it.each(["", "   "])("renders the active alias for a blank title %j", (title) => {
+    class RenderableCard extends UniversalHeatmapCard {
+      headerTemplate() { return this.render(); }
+    }
+    const card = new RenderableCard();
+    card.setConfig({ title, entities: [{ entity: "sensor.one", name: "Kitchen" }] });
+    expect(card.headerTemplate().values).toContain("Kitchen");
+  });
+
+  it("passes form clears through the registered custom editor", () => {
+    vi.stubGlobal("document", {
+      createElement(tag: string) { return new (customElements.get(tag)!)(); },
+    });
+    const editor = UniversalHeatmapCard.getConfigElement() as HTMLElement & {
+      setConfig(config: HeatmapCardConfig): void;
+      _handleValueChanged(event: CustomEvent): void;
+    };
+    expect(UniversalHeatmapCard).not.toHaveProperty("getConfigForm");
+    editor.setConfig({ entity: "sensor.one", title: "Old", data: { raw_history_hours: 48 } });
+    const dispatch = vi.spyOn(editor, "dispatchEvent");
+    editor._handleValueChanged(new CustomEvent("value-changed", {
+      detail: { value: { entities: ["sensor.one"], data: { provider: "history" } } },
+    }));
+    const event = dispatch.mock.calls[0]?.[0] as CustomEvent;
+    expect(event.type).toBe("config-changed");
+    expect(event.detail.config).toEqual({
+      entities: ["sensor.one"], data: { provider: "history", raw_history_hours: 48 },
+    });
+  });
 });

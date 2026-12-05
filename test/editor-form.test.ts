@@ -1,7 +1,12 @@
+import type { HeatmapCardConfig, HeatmapEntityConfig } from "../src/types";
+import { PRESETS } from "../src/presets";
+import { normalizeConfig } from "../src/config";
 import { describe, expect, it } from "vitest";
 import {
   buildEditorFormConfig,
   editorEntityIds,
+  editorFormData,
+  mergeEditorForm,
   mergeEditorEntities,
   updateEditorEntityName,
 } from "../src/editor-form";
@@ -134,7 +139,7 @@ describe("editor form", () => {
           { entity: "sensor.two", name: "Two", scale: { preset: "humidity" } },
         ],
       },
-      "sensor.two",
+      1,
       "Bedroom",
     );
 
@@ -148,7 +153,7 @@ describe("editor form", () => {
   it("clears visual-editor entity aliases back to Home Assistant names", () => {
     const config = updateEditorEntityName(
       { entities: [{ entity: "sensor.one", name: "One" }] },
-      "sensor.one",
+      0,
       " ",
     );
 
@@ -160,4 +165,76 @@ it.each(["toString", "constructor", "__proto__"])("looks up only defined form la
   const form = buildEditorFormConfig();
   expect(form.computeLabel({ name })).toBeUndefined();
   expect(form.computeHelper({ name })).toBeUndefined();
+});
+
+describe("visual editor round trips", () => {
+  it("clears omitted form fields and keeps YAML settings in each expandable section", () => {
+    const stops = [{ value: 0, color: "#abcdef" }];
+    const config = {
+      title: "Old", debug: true, entity: "sensor.one", type: "custom:universal-heatmap-card",
+      scale: { stops, min: 1, invert: true, ignore_zero: true, outlier_clip: [1, 95] },
+      range: { start: "2025-01-01", end: "2025-02-01", days: 2 },
+      data: { raw_history_hours: 48, prefetch: true },
+      bucket: { interval: "hour", extra: "bucket option" },
+      tiles: { show_values: true, extra: "tile option" },
+      legend: { show: false },
+    } satisfies HeatmapCardConfig & {
+      bucket: { extra: string };
+      tiles: { extra: string };
+    };
+    const next = mergeEditorForm(config, {
+      entities: ["sensor.one"], range: { align: "rolling" }, scale: { max: 8 },
+      data: { provider: "history" }, bucket: { value: "max" }, tiles: { show_values: false },
+    }, buildEditorFormConfig());
+    expect(next).toEqual({
+      type: config.type, entities: ["sensor.one"], legend: { show: false },
+      range: { start: "2025-01-01", end: "2025-02-01", align: "rolling" },
+      scale: { stops, invert: true, ignore_zero: true, max: 8, outlier_clip: [1, 95] },
+      data: { raw_history_hours: 48, prefetch: true, provider: "history" },
+      bucket: { extra: "bucket option", value: "max" },
+      tiles: { extra: "tile option", show_values: false },
+    });
+    expect(config.title).toBe("Old");
+  });
+
+  it.each(["", "   "])("omits a blank title in YAML and visual edits (%j)", (title) => {
+    const config = { entity: "sensor.one", title };
+    expect(normalizeConfig(config).title).toBeUndefined();
+    expect(mergeEditorForm(config, { title }, buildEditorFormConfig())).not.toHaveProperty("title");
+  });
+
+  it("keeps tuple clipping out of the number input and accepts a scalar replacement", () => {
+    const config: HeatmapCardConfig = { entity: "sensor.one", scale: { outlier_clip: [2, 98] } };
+    const data = editorFormData(config);
+    expect(data.scale).not.toHaveProperty("outlier_clip");
+    expect(mergeEditorForm(config, { ...data, scale: { outlier_clip: 0 } }, buildEditorFormConfig()).scale)
+      .toEqual({ outlier_clip: 0 });
+    expect(mergeEditorForm({ ...config, scale: { outlier_clip: 4 } }, data, buildEditorFormConfig()).scale)
+      .toBeUndefined();
+  });
+
+  it("matches repeated IDs in order and edits only the chosen alias", () => {
+    const first = { entity: "sensor.a", name: "First", scale: { stops: [{ value: 0, color: "#abcdef" }] } };
+    const second = { entity: "sensor.a", name: "Second", scale: { min: 3 } };
+    const config = { entities: [first, "sensor.b", second] };
+    const merged = mergeEditorEntities(config, ["sensor.b", "sensor.a", "sensor.a", "sensor.a"]);
+    expect(merged).toEqual(["sensor.b", first, second, "sensor.a"]);
+    expect((merged[1] as HeatmapEntityConfig).scale?.stops?.[0]).not.toBe(first.scale.stops[0]);
+    expect(updateEditorEntityName(config, 2, "New").entities)
+      .toEqual([first, "sensor.b", { ...second, name: "New" }]);
+  });
+
+  it("uses the supported runtime preset list and explains the cell limit", () => {
+    const form = buildEditorFormConfig();
+    const scale = form.schema.find((field) => field.name === "scale");
+    const bucket = form.schema.find((field) => field.name === "bucket");
+    const bucketValueOptions = new Set(
+      (bucket?.schema?.find((field) => field.name === "value")?.selector as { select: { options: string[] } }).select.options,
+    );
+    const expectedPresets = Object.values(PRESETS)
+      .filter((preset) => bucketValueOptions.has(preset.bucket.value))
+      .map((preset) => preset.id);
+    expect(scale?.schema).toContainEqual({ name: "preset", selector: { select: { options: expectedPresets } } });
+    expect(form.computeHelper({ name: "max_cells" })).toMatch(/cells/i);
+  });
 });

@@ -1,4 +1,6 @@
 import "../src/card";
+import { calculateRange, normalizeConfig } from "../src/config";
+import { BUCKET_INTERVALS } from "../src/types";
 import type {
   HassEntity,
   HeatmapCardConfig,
@@ -88,9 +90,15 @@ const scaleTunings: Record<
 let activeScaleTuning: ScaleTuningId = "auto";
 
 const syntheticFixture = buildSyntheticFixture();
-const localFixture = await loadLocalFixture();
-renderControls(syntheticFixture, localFixture);
-applyFixture(localFixture ?? syntheticFixture, localFixture ? "real" : "synthetic");
+try {
+  const localFixture = await loadLocalFixture();
+  renderControls(syntheticFixture, localFixture);
+  applyFixture(localFixture ?? syntheticFixture, localFixture ? "real" : "synthetic");
+} catch {
+  renderControls(syntheticFixture, null);
+  applyFixture(syntheticFixture, "synthetic");
+  if (note) note.textContent = "Could not load the local fixture. Showing synthetic data.";
+}
 
 function renderControls(synthetic: DemoFixture, local: DemoFixture | null): void {
   if (!controls) {
@@ -119,7 +127,7 @@ function button(label: string, onClick: () => void, disabled = false): HTMLButto
 function applyFixture(fixture: DemoFixture, mode: "synthetic" | "real", viewId?: string): void {
   const view = selectView(fixture, viewId);
   const config = applyScaleTuning(view?.config ?? fixture.config);
-  const hass = fixtureToHass(fixture, config);
+  const hass = fixtureToHass(fixture);
   card.hass = hass;
   card.setConfig(config);
   card.requestUpdate();
@@ -255,18 +263,42 @@ function entityCount(config: HeatmapCardConfig): number {
 }
 
 async function loadLocalFixture(): Promise<DemoFixture | null> {
-  try {
-    const response = await fetch("./fixtures/local-real.json", { cache: "no-store" });
-    if (!response.ok) {
-      return null;
-    }
-    return (await response.json()) as DemoFixture;
-  } catch {
-    return null;
+  const response = await fetch("./fixtures/local-real.json", { cache: "no-store" });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error("Local fixture request failed");
+
+  const fixture: DemoFixture = await response.json();
+  const recordedAt = new Date(fixture.generated_at);
+  if (typeof fixture.generated_at !== "string" || !Number.isFinite(recordedAt.getTime()) ||
+      !isRecord(fixture.states) || !isRecord(fixture.statistics) ||
+      !Object.values(fixture.states).every((state) => isRecord(state) && isRecord(state.attributes)) ||
+      !Object.values(fixture.statistics).every((rows) => Array.isArray(rows) && rows.every(isRecord))) {
+    throw new Error("Invalid local fixture");
   }
+
+  // Freeze each view independently. Exports can mix rolling hours, local
+  // calendar days and explicit endpoints in a single snapshot.
+  const hass = fixtureToHass(fixture);
+  function anchor(config: HeatmapCardConfig): HeatmapCardConfig {
+    const normalized = normalizeConfig(config, hass);
+    if (!BUCKET_INTERVALS.includes(normalized.bucket.interval)) {
+      throw new Error("Invalid local fixture bucket interval");
+    }
+    const { start, end } = calculateRange(normalized.range, recordedAt);
+    return { ...config, range: { ...config.range, start: start.toISOString(), end: end.toISOString() } };
+  }
+  return {
+    ...fixture,
+    config: anchor(fixture.config),
+    views: fixture.views?.map((view) => ({ ...view, config: anchor(view.config) })),
+  };
 }
 
-function fixtureToHass(fixture: DemoFixture, activeConfig: HeatmapCardConfig): HomeAssistant {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function fixtureToHass(fixture: DemoFixture): HomeAssistant {
   return {
     states: fixture.states,
     locale: { language: "en-US" },
@@ -293,10 +325,9 @@ function fixtureToHass(fixture: DemoFixture, activeConfig: HeatmapCardConfig): H
       );
       return rows as T;
     },
-    callApi: async <T>(_method: string, _path: string): Promise<T> => {
-      const firstEntity = activeConfig.entities?.[0];
-      const entityId =
-        typeof firstEntity === "string" ? firstEntity : firstEntity?.entity ?? activeConfig.entity;
+    callApi: async <T>(_method: string, path: string): Promise<T> => {
+      const query = new URLSearchParams(path.split("?")[1]);
+      const entityId = query.get("filter_entity_id");
       const rows: HistoryStateRow[] = (entityId ? fixture.statistics[entityId] ?? [] : []).map(
         (row) => ({
           state: String(row.mean ?? row.state ?? 0),

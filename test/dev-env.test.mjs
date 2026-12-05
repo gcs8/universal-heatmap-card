@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isFileServingAllowed, normalizePath, resolveConfig } from "vite";
@@ -45,10 +45,12 @@ it("keeps local env files and sync config outside the Vite dev server's served f
 it("exports recorder source metadata with the connection URL omitted", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ha-fixture-"));
   const out = join(dir, "fixture.json");
+  const configPath = join(dir, "config.json");
+  await writeFile(configPath, "{}\n", "utf8");
   const entity = "sensor.example_power";
   const argv = process.argv;
   try {
-    process.argv = [...argv.slice(0, 2), "--config", join(dir, "config.json"), "--entity", entity, "--out", out];
+    process.argv = [...argv.slice(0, 2), "--config", configPath, "--entity", entity, "--out", out];
     vi.stubEnv("HA_FIXTURE_ENV", undefined);
     vi.stubEnv("HA_URL", "https://ha.example");
     vi.stubEnv("HA_TOKEN", "example");
