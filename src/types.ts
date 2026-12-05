@@ -1,6 +1,6 @@
 export const CARD_TAG = "universal-heatmap-card";
 export const CARD_NAME = "Universal Heatmap Card";
-export const CARD_VERSION = "0.1.5";
+export const CARD_VERSION = "0.1.6";
 
 export const BUCKET_INTERVALS = ["5minute", "hour", "day", "week", "month"] as const;
 export type BucketInterval = (typeof BUCKET_INTERVALS)[number];

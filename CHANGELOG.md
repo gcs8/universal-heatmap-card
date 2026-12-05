@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.6
+
+- Validated `scale.stops` color tokens, finite `scale.min`/`scale.max` bounds, `domain.object_id` entity IDs, own-property state/statistics lookups, and malformed statistics/history response shapes. (PR #93)
+- Validated YAML card sections, option enums, positive numeric limits, and YAML timestamps while enforcing `data.max_cells` before allocating windows and keeping provider failure warnings generic. (#76, #77, PR #96)
+- Kept local fixture credential files ignored by Git and outside the Vite dev server, bound dev/preview servers to `127.0.0.1`, and omitted the Home Assistant URL from exported fixture metadata. (PR #91)
+- Reconciled visual-editor `auto` preset selection with entity inference, handled Kelvin and Unicode temperature metadata (excluding color-temperature sensors), and aligned the fixture exporter with runtime preset inference. (#78, #81, PR #94)
+- Requested recorder statistics from the aligned first bucket boundary, handled midnight and sub-hour daylight-saving transitions (including `America/Havana`, `Africa/Casablanca`, and `Australia/Lord_Howe`), and kept monthly labels Gregorian. (#82, PR #95)
+- Preserved request queue capacity across cancellations and callback failures, rejected non-finite recorder/history values, carried cumulative `delta`/`change` across buckets, and kept unimplemented binary metrics out of numeric editor options. (#85, PR #98)
+- Hardened card lifecycle state cleanup on disconnect and invalid config, added bounded LRU caching with transient warning backoff, added invalid-locale fallbacks, and avoided call-stack limits on large history buckets. (#84, PR #99)
+- Fitted bounded grids continuously down to 1 px per row, bounded canvas backing-store dimensions and pixel area, kept tooltips unclipped on short bounded cards and relative to wrapper width, fixed gap hover hit-testing, and fixed `scale.invert` stop mirroring and `-0` formatting. (#86, PR #104)
+- Switched visual editing to the registered custom editor element to preserve YAML-only fields and blank titles, filtered dynamic runtime presets to supported bucket values, fixed multi-entity demo fallback, and hardened fixture sync argument/WebSocket handling. (#87, PR #102)
+- Eliminated idle `hass` render churn for unrelated entity updates and optimized formatting, scale building, color parsing, hover lookups, and history bucketing hot paths. (#88, PR #103)
+- Minified the production HACS bundle with Terser (`dist/universal-heatmap-card.js` reduced to 85.46 kB / 27.07 kB gzip), published a static README preview SVG, and aligned Node engine metadata. (#90, PR #101)
+- Hardened CI workflow permissions, action SHA pins, and resource guards; eliminated duplicate PR runs; added multi-timezone test coverage and rendered accessibility checks; isolated app TypeScript config; and wired the performance harness to `src/`. (#79, #80, #83, #89, PRs #92, #97, #100)
+- Updated dev toolchain dependencies to Vite 8.4.0, Vitest 4.1.12, Terser 5.51.4, and `@types/node` 22.20.7 with zero `npm audit --omit optional` vulnerabilities. (PRs #91, #101, #105, #106)
+
 ## 0.1.5
 
 - Kept every hourly and 5-minute column inside narrow canvases, with shared width-fit rules for rendering and height estimates. (#66)
