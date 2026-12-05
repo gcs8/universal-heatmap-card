@@ -469,6 +469,51 @@ describe("normalizeConfig", () => {
   });
 });
 
+describe("explicit Auto preset", () => {
+  const energy = "sensor.energy";
+  const temperature = "sensor.celsius";
+  const states = {
+    ...hass.states,
+    [energy]: { entity_id: energy, state: "51", attributes: { unit_of_measurement: "kWh" } },
+    [temperature]: { entity_id: temperature, state: "21", attributes: { unit_of_measurement: "°C" } },
+  };
+  const autoHass = { ...hass, states };
+  const entities = [energy, temperature, "sensor.example_power"];
+
+  it.each([
+    [0, "energy_delta", "day", "change", 30],
+    [1, "temperature", "day", "mean", 30],
+    [2, "power", "hour", "mean", 14],
+  ] as const)("uses active entity %i for its scale, bucket and range", (index, preset, interval, value, days) => {
+    const config = normalizeConfig({ entities, scale: { preset: "auto" } }, autoHass, index);
+    expect(config).toEqual(normalizeConfig({ entities }, autoHass, index));
+    expect(config.bucket).toEqual({ interval, value });
+    expect(config.scale.preset).toBe(preset);
+    expect(config.range.days).toBe(days);
+  });
+
+  it("infers each entity scale independently of the card and retains explicit overrides", () => {
+    const stops = [{ value: 7, color: "#abcdef" }];
+    const bounds = { min: 2, max: 15, stops };
+    const config = normalizeConfig({
+      entities: [
+        { entity: energy, scale: { preset: "auto", ...bounds } },
+        { entity: temperature, scale: { preset: "auto" } },
+      ],
+      scale: { preset: "auto", ...bounds },
+      bucket: { interval: "week", value: "max" },
+      range: { days: 14 },
+    }, autoHass);
+    expect(config.scale).toMatchObject({ preset: "energy_delta", ...bounds });
+    expect(config.bucket).toEqual({ interval: "week", value: "max" });
+    expect(config.range.days).toBe(14);
+    expect(config.entities[0]?.scale).toMatchObject({ preset: "energy_delta", ...bounds });
+    const merged = { ...config.scale, ...config.entities[1]?.scale };
+    expect(merged).toMatchObject({ preset: "temperature", min: undefined, max: undefined, unit: "°" });
+    expect(merged.stops?.map((stop) => stop.value)).toEqual([13, 20, 24.5, 29.5]);
+  });
+});
+
 describe("Celsius temperature preset configuration", () => {
   const temperatureHass: HomeAssistant = {
     ...hass,

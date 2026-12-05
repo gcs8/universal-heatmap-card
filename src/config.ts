@@ -51,8 +51,7 @@ export function normalizeConfig(
     (Number.isInteger(activeIndex) && activeIndex >= 0 ? entities[activeIndex] : undefined) ??
     entities[0];
   const stateObj = getEntityState(hass, activeEntity?.entity);
-  const inferredPreset = inferPresetFromEntity(stateObj);
-  const scalePresetName = config.scale?.preset ?? inferredPreset;
+  const scalePresetName = entityPresetName(config.scale?.preset, stateObj);
   const preset = resolvePreset(scalePresetName);
 
   const bucket = {
@@ -217,6 +216,10 @@ function normalizeEntities(
   });
 }
 
+function entityPresetName(name: string | undefined, stateObj?: HassEntity): string {
+  return name == null || name === "auto" ? inferPresetFromEntity(stateObj) : name;
+}
+
 // A per-entity `scale.preset` is documented and round-tripped by the editor,
 // but buildScale only reads concrete keys, so the name has to be expanded
 // here. The card merges `{ ...config.scale, ...entity.scale }`, so the
@@ -231,14 +234,15 @@ function resolveEntityScale(
   const normalized = normalizeScaleConfig(scale);
   if (!scale.preset) return normalized;
 
-  const presetScale = presetScaleForEntity(resolvePreset(scale.preset), stateObj);
+  const preset = entityPresetName(scale.preset, stateObj);
   return {
     min: undefined,
     max: undefined,
     unit: undefined,
     stops: undefined,
-    ...presetScale,
+    ...presetScaleForEntity(resolvePreset(preset), stateObj),
     ...normalized,
+    preset,
   };
 }
 
