@@ -331,6 +331,32 @@ describe("card load ownership", () => {
     expect(state._loading).toBe(false);
   });
 
+  it("discards a disconnected queued load and reloads on reconnect", async () => {
+    vi.spyOn(LitElement.prototype, "connectedCallback").mockImplementation(() => {});
+    vi.spyOn(LitElement.prototype, "disconnectedCallback").mockImplementation(() => {});
+    const card = cardFixture();
+    const state = inside(card);
+    state._normalized.data.max_concurrent_requests = 1;
+    const blocker = deferred<void>();
+    const blocked = scheduleHeatmapRequest(() => blocker.promise, { maxConcurrent: 1 });
+    vi.mocked(fetchHeatmapBuckets).mockResolvedValue(result(42));
+
+    const queued = select(card, 0);
+    card.disconnectedCallback();
+    state._requestActiveSeriesLoad();
+    blocker.resolve();
+    await Promise.all([blocked, queued]);
+    await tick();
+    expect(fetchHeatmapBuckets).not.toHaveBeenCalled();
+    expect(state._loading).toBe(false);
+    expect(state._inFlightKey).toBeUndefined();
+
+    card.connectedCallback();
+    await tick();
+    expect(fetchHeatmapBuckets).toHaveBeenCalledOnce();
+    expect(state._buckets[0]?.value).toBe(42);
+  });
+
   it("deduplicates a still-current request and recovers from a current failure", async () => {
     const card = cardFixture();
     const pending = deferred<ProviderResult>();

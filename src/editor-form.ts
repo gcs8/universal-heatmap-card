@@ -1,4 +1,5 @@
-import { BUCKET_INTERVALS, BUCKET_VALUES, type HeatmapCardConfig, type HeatmapEntityConfig } from "./types";
+import { HISTORY_BUCKET_VALUES } from "./data/buckets";
+import { BUCKET_INTERVALS, type HeatmapCardConfig, type HeatmapEntityConfig } from "./types";
 
 export interface EditorFormConfig extends Record<string, unknown> {
   schema: Array<Record<string, unknown>>;
@@ -24,7 +25,6 @@ export function buildEditorFormConfig(): EditorFormConfig {
     "filter_load",
     "battery",
     "signal_quality",
-    "binary_runtime",
   ];
 
   return {
@@ -58,7 +58,7 @@ export function buildEditorFormConfig(): EditorFormConfig {
         title: "Bucket",
         schema: [
           { name: "interval", selector: { select: { options: [...BUCKET_INTERVALS] } } },
-          { name: "value", selector: { select: { options: [...BUCKET_VALUES] } } },
+          { name: "value", selector: { select: { options: [...HISTORY_BUCKET_VALUES] } } },
         ],
       },
       {

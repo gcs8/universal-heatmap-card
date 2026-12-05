@@ -13,6 +13,7 @@ import {
   applyMissingMode,
   emptyBuckets,
   generateBucketWindows,
+  HISTORY_BUCKET_VALUES,
   historyRowsToBuckets,
   statisticsPeriodForInterval,
   statisticsRowsToBuckets,
@@ -75,7 +76,7 @@ export async function fetchHeatmapBuckets(
     }
   }
 
-  if (provider === "auto" || provider === "history") {
+  if ((provider === "auto" || provider === "history") && HISTORY_BUCKET_VALUES.includes(config.bucket.value)) {
     const history = await fetchHistoryBuckets(
       hass,
       config,

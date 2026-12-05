@@ -11,6 +11,10 @@ import type {
 
 const HOUR_MS = 3_600_000;
 
+export const HISTORY_BUCKET_VALUES: readonly BucketValueName[] = [
+  "mean", "min", "max", "last", "state", "sum", "delta", "change", "count",
+];
+
 export function statisticsPeriodForInterval(interval: BucketInterval): string {
   return interval;
 }
@@ -145,26 +149,22 @@ export function statisticsRowsToBuckets(
   }
 
   for (const row of rows) {
-    const rowStart = row.start ? new Date(row.start) : undefined;
-    if (!rowStart || Number.isNaN(rowStart.getTime())) {
+    if (row.start == null || row.start === "") {
       continue;
     }
-    const index = findBucketIndex(windows, rowStart);
-    if (index < 0) {
-      continue;
-    }
-    const window = windows[index];
-    if (!window) {
+    const rowStart = new Date(row.start);
+    if (Number.isNaN(rowStart.getTime())) {
       continue;
     }
     const rawValue = row[statType as keyof StatisticsRow];
-    const value = typeof rawValue === "number" ? rawValue : null;
-    buckets[index] = {
-      ...window,
-      value,
-      quality: value === null ? "missing" : "ok",
-      source: "statistics",
-    };
+    if (typeof rawValue !== "number" || !Number.isFinite(rawValue)) {
+      continue;
+    }
+    const bucket = buckets[findBucketIndex(windows, rowStart)];
+    if (bucket) {
+      bucket.value = rawValue;
+      bucket.quality = "ok";
+    }
   }
 
   return applyMissingMode(buckets, missingMode, now);
@@ -179,12 +179,18 @@ export function historyRowsToBuckets(
 ): BucketValue[] {
   const valuesByBucket = windows.map(() => [] as Array<{ at: number; value: number }>);
 
+  const isChange = requestedValue === "delta" || requestedValue === "change";
+  const rangeStart = windows[0]?.start.getTime();
+  let beforeRange: { at: number; value: number } | undefined;
   for (const row of rows) {
+    if (typeof row.state !== "string" || row.state.trim() === "") {
+      continue;
+    }
     const value = Number(row.state);
     if (!Number.isFinite(value)) {
       continue;
     }
-    const atRaw = row.last_changed ?? row.last_updated;
+    const atRaw = row.last_changed || row.last_updated;
     if (!atRaw) {
       continue;
     }
@@ -195,12 +201,24 @@ export function historyRowsToBuckets(
     const index = findBucketIndexByTimestamp(windows, at);
     if (index >= 0) {
       valuesByBucket[index]?.push({ at, value });
+    } else if (isChange && rangeStart !== undefined && at < rangeStart &&
+               (!beforeRange || at >= beforeRange.at)) {
+      beforeRange = { at, value };
     }
   }
 
+  let previousValue = beforeRange?.value;
   const buckets = windows.map((window, index) => {
     const values = valuesByBucket[index] ?? [];
-    const value = aggregateValues(values, requestedValue);
+    let value: number | null;
+    if (isChange && values.length > 0) {
+      values.sort((a, b) => a.at - b.at);
+      const last = values[values.length - 1]!.value;
+      value = finiteOrNull(last - (previousValue ?? values[0]!.value));
+      previousValue = last;
+    } else {
+      value = aggregateValues(values, requestedValue);
+    }
     return {
       ...window,
       value,
@@ -263,20 +281,18 @@ function aggregateValues(
       return latest.value;
     }
     case "sum":
-      return values.reduce((total, sample) => total + sample.value, 0);
-    case "delta":
-    case "change": {
-      const sorted = [...values].sort((a, b) => a.at - b.at);
-      const first = sorted[0]?.value;
-      const last = sorted[sorted.length - 1]?.value;
-      return first === undefined || last === undefined ? null : last - first;
-    }
+      return finiteOrNull(values.reduce((total, sample) => total + sample.value, 0));
     case "count":
       return values.length;
     case "mean":
+      return finiteOrNull(values.reduce((total, sample) => total + sample.value, 0) / values.length);
     default:
-      return values.reduce((total, sample) => total + sample.value, 0) / values.length;
+      return null;
   }
+}
+
+function finiteOrNull(value: number): number | null {
+  return Number.isFinite(value) ? value : null;
 }
 
 function findBucketIndex(windows: BucketWindow[], at: Date): number {

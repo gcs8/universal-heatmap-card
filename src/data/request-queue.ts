@@ -6,6 +6,7 @@ export interface HeatmapRequestQueueState {
 
 interface QueueOptions {
   maxConcurrent?: number;
+  isCancelled?: () => boolean;
   onQueued?: (state: HeatmapRequestQueueState) => void;
   onStart?: (state: HeatmapRequestQueueState) => void;
 }
@@ -14,14 +15,14 @@ interface QueueItem<T> {
   task: () => Promise<T>;
   resolve: (value: T) => void;
   reject: (error: unknown) => void;
-  options: Required<Pick<QueueOptions, "maxConcurrent">> &
-    Pick<QueueOptions, "onQueued" | "onStart">;
+  options: QueueOptions & { maxConcurrent: number };
 }
 
 const DEFAULT_MAX_CONCURRENT = 2;
 const HARD_MAX_CONCURRENT = 8;
 
 let activeRequests = 0;
+let generation = 0;
 const queue: Array<QueueItem<unknown>> = [];
 
 export function scheduleHeatmapRequest<T>(
@@ -40,7 +41,7 @@ export function scheduleHeatmapRequest<T>(
       reject,
       options: normalizedOptions,
     } as QueueItem<unknown>);
-    normalizedOptions.onQueued?.(queueState(normalizedOptions.maxConcurrent));
+    notifyObserver(normalizedOptions.onQueued, normalizedOptions.maxConcurrent);
     pumpQueue();
   });
 }
@@ -57,26 +58,57 @@ export function normalizeMaxConcurrent(value: number | undefined): number {
 }
 
 export function resetHeatmapRequestQueueForTests(): void {
+  generation += 1;
   activeRequests = 0;
-  queue.splice(0, queue.length);
+  for (const item of queue.splice(0)) {
+    item.reject(new DOMException("Request queue reset.", "AbortError"));
+  }
+}
+
+function notifyObserver(
+  observer: QueueOptions["onQueued"],
+  maxConcurrent: number,
+): void {
+  try {
+    observer?.(queueState(maxConcurrent));
+  } catch {
+    // Diagnostic observers are independent of task execution.
+  }
 }
 
 function pumpQueue(): void {
-  const next = queue[0];
-  if (!next || activeRequests >= next.options.maxConcurrent) {
-    return;
+  let next: QueueItem<unknown> | undefined;
+  while ((next = queue[0])) {
+    try {
+      if (next.options.isCancelled?.()) {
+        throw new DOMException("Heatmap request cancelled.", "AbortError");
+      }
+    } catch (error) {
+      queue.shift();
+      next.reject(error);
+      continue;
+    }
+    if (activeRequests >= next.options.maxConcurrent) {
+      break;
+    }
+
+    queue.shift();
+    startRequest(next);
   }
+}
 
-  queue.shift();
+function startRequest(item: QueueItem<unknown>): void {
+  const startedIn = generation;
   activeRequests += 1;
-  next.options.onStart?.(queueState(next.options.maxConcurrent));
-
+  notifyObserver(item.options.onStart, item.options.maxConcurrent);
   Promise.resolve()
-    .then(next.task)
-    .then(next.resolve, next.reject)
+    .then(item.task)
+    .then(item.resolve, item.reject)
     .finally(() => {
-      activeRequests -= 1;
-      pumpQueue();
+      if (startedIn === generation) {
+        activeRequests -= 1;
+        pumpQueue();
+      }
     });
 }
 

@@ -97,6 +97,7 @@ export class UniversalHeatmapCard extends LitElement {
   private _visibilityObserver?: IntersectionObserver;
   private _resizeObserver?: ResizeObserver;
   private _loadSeq = 0;
+  private _disconnected = false;
   private _renderLayout?: HeatmapRenderLayout;
   private _placement?: GridPlacement;
   private _cellFormatCache = new Map<string, Intl.NumberFormat>();
@@ -167,12 +168,17 @@ export class UniversalHeatmapCard extends LitElement {
 
   override connectedCallback(): void {
     super.connectedCallback();
+    this._disconnected = false;
     this._setupVisibilityObserver();
     this._setupResizeObserver();
     this._requestActiveSeriesLoad();
   }
 
   override disconnectedCallback(): void {
+    this._disconnected = true;
+    this._loadSeq += 1;
+    this._inFlightKey = undefined;
+    this._loading = false;
     this._visibilityObserver?.disconnect();
     this._visibilityObserver = undefined;
     this._resizeObserver?.disconnect();
@@ -544,6 +550,7 @@ export class UniversalHeatmapCard extends LitElement {
         },
         {
           maxConcurrent: config.data.max_concurrent_requests,
+          isCancelled: () => seq !== this._loadSeq,
           onQueued: (state) => debugLog(this._debug, "request queued", {
             entity: activeEntity.entity,
             ...state,
@@ -621,7 +628,7 @@ export class UniversalHeatmapCard extends LitElement {
   }
 
   private _requestActiveSeriesLoad(): void {
-    if (!this._normalized || !this.hass) {
+    if (this._disconnected || !this._normalized || !this.hass) {
       return;
     }
 

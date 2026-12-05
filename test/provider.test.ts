@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { normalizeConfig } from "../src/config";
 import { fetchHeatmapBuckets } from "../src/data/provider";
-import type { HistoryStateRow, HomeAssistant } from "../src/types";
+import type { BucketValueName, HistoryStateRow, HomeAssistant } from "../src/types";
 
 function historyHass(
   onCallApi: (method: string, path: string, parameters?: unknown) => void,
@@ -369,4 +369,39 @@ it("checks estimated cell capacity before stepping through windows", async () =>
   } finally {
     step.mockRestore();
   }
+});
+
+describe("numeric provider selection", () => {
+  it.each(["auto", "history"] as const)("warns before requesting unsupported metrics with %s", async provider => {
+    const statistics = vi.fn(async () => ({}));
+    const history = vi.fn(async () => [[]]);
+    const hass = autoHass(statistics, history);
+    for (const value of ["percent_on", "duration_on", "unrecognized"]) {
+      const config = normalizeConfig({
+        entity: "sensor.example_power", range: { hours: 1 },
+        data: { provider }, bucket: { value: value === "unrecognized" ? "mean" : value as BucketValueName },
+      });
+      if (value === "unrecognized") {
+        config.bucket.value = value as BucketValueName;
+      }
+      const result = await fetchHeatmapBuckets(hass, config, config.entities[0]!);
+      expect(result.source).toBe("current");
+      expect(result.warning).toBe("No supported data provider is available for this bucket value yet.");
+      expect(result.buckets.every(bucket => bucket.quality === "missing")).toBe(true);
+    }
+    expect(statistics).not.toHaveBeenCalled();
+    expect(history).not.toHaveBeenCalled();
+  });
+
+  it("falls back to history when recorder values are non-finite", async () => {
+    const at = new Date(Date.now() - 3_600_000).toISOString();
+    const hass = autoHass(
+      async () => ({ "sensor.example_power": [{ start: at, mean: NaN }] }),
+      async () => [[{ state: "8", last_changed: at }]],
+    );
+    const config = autoConfig();
+    const result = await fetchHeatmapBuckets(hass, config, config.entities[0]!);
+    expect(result.source).toBe("history");
+    expect(result.buckets.some(bucket => bucket.value === 8)).toBe(true);
+  });
 });
