@@ -47,6 +47,16 @@ describe("scale", () => {
     expect(formatValue(42.123, scale, "en-US")).toBe("42.1 %");
   });
 
+  it.each([
+    ["en_US", "en-US"],
+    ["de_DE", "de-DE"],
+    ["", undefined],
+    ["bad language", undefined],
+  ])("formats numeric values with locale %j", (language, expected) => {
+    const scale = buildScale(buckets, {});
+    expect(formatValue(42.25, scale, language)).toBe(formatValue(42.25, scale, expected));
+  });
+
   it("interpolates colors", () => {
     const scale = buildScale(buckets, {
       min: 0,
