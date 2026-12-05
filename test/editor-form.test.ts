@@ -57,6 +57,20 @@ describe("editor form", () => {
     });
   });
 
+  it("offers implemented bucket values and scale presets", () => {
+    const form = buildEditorFormConfig();
+    function options(section: string, name: string): string[] {
+      const fields = form.schema.find(field => field.name === section)?.schema as
+        Array<{ name: string; selector: { select: { options: string[] } } }>;
+      return fields.find(field => field.name === name)!.selector.select.options;
+    }
+    expect(options("bucket", "value")).toEqual([
+      "mean", "min", "max", "last", "state", "sum", "delta", "change", "count",
+    ]);
+    expect(options("scale", "preset")).toContain("energy_delta");
+    expect(options("scale", "preset")).not.toContain("binary_runtime");
+  });
+
   it("labels scale fields and explains auto-range controls", () => {
     const form = buildEditorFormConfig();
 

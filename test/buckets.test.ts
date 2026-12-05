@@ -306,3 +306,56 @@ it("keeps hourly alignment on whole hours across sub-hour DST transitions", () =
     restoreTimeZone(originalTz);
   }
 });
+
+describe("numeric observations", () => {
+  const hour = 3_600_000;
+  const windows = Array.from({ length: 4 }, (_, i) => ({
+    start: new Date(i * hour), end: new Date((i + 1) * hour),
+  }));
+  const sample = (hours: number, state: string) => ({
+    last_changed: new Date(hours * hour).toISOString(), state,
+  });
+
+  it("preserves epoch zero and finite observations across missing duplicate rows", () => {
+    const rows = [
+      { start: 0, mean: 0 }, { start: 0, mean: null }, { start: 0, mean: Infinity },
+      { start: hour, mean: NaN }, { start: 2 * hour, mean: -Infinity },
+    ];
+    const buckets = statisticsRowsToBuckets(windows, rows, "mean", "empty");
+    expect(buckets.map(({ value, quality }) => [value, quality])).toEqual([
+      [0, "ok"], [null, "missing"], [null, "missing"], [null, "missing"],
+    ]);
+    const carried = statisticsRowsToBuckets(windows, rows, "mean", "carry_forward");
+    expect(carried.map(({ value, quality }) => [value, quality])).toEqual([
+      [0, "ok"], [0, "carried"], [0, "carried"], [0, "carried"],
+    ]);
+  });
+
+  it("skips blank states and uses the update timestamp when the change timestamp is empty", () => {
+    const rows = [sample(0, ""), sample(0, "   "), sample(1, " 0 "), {
+      state: " 8 ", last_changed: "", last_updated: new Date(2 * hour).toISOString(),
+    }];
+    expect(historyRowsToBuckets(windows, rows, "mean", "empty").map(b => b.value))
+      .toEqual([null, 0, 8, null]);
+  });
+
+  it.each(["delta", "change"] as const)("attributes each %s transition to its destination bucket", metric => {
+    const rows = [sample(3.5, "7"), sample(0.5, "6"), sample(3, "9"), sample(0, "2"), sample(1, "10")];
+    const values = (data: typeof rows) => historyRowsToBuckets(windows, data, metric, "empty").map(b => b.value);
+    expect(values(rows)).toEqual([4, 4, null, -3]);
+    expect(values([...rows, sample(-1, "5"), sample(-2, "20")])).toEqual([1, 4, null, -3]);
+  });
+
+  it.each(["sum", "mean", "delta", "change"] as const)("treats overflow in %s as missing", metric => {
+    const value = Number.MAX_VALUE;
+    const first = metric === "sum" || metric === "mean" ? value : -value;
+    const rows = [sample(0, String(first)), sample(0.5, String(value))];
+    expect(historyRowsToBuckets(windows, rows, metric, "empty")[0])
+      .toMatchObject({ value: null, quality: "missing" });
+  });
+
+  it.each(["percent_on", "duration_on"] as const)("leaves %s samples unaggregated", metric => {
+    expect(historyRowsToBuckets(windows, [sample(0, "3")], metric, "empty")[0])
+      .toMatchObject({ value: null, quality: "missing" });
+  });
+});
