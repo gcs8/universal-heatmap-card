@@ -1,6 +1,6 @@
-import { inferPresetFromEntity, presetScaleForEntity, resolvePreset } from "./presets";
-import { normalizeScaleConfig } from "./scale";
-import { BUCKET_INTERVALS, BUCKET_VALUES } from "./types";
+import { inferPresetFromEntity, presetScaleForEntity, resolvePreset } from "./presets.ts";
+import { normalizeScaleConfig } from "./scale.ts";
+import { BUCKET_INTERVALS, BUCKET_VALUES } from "./types.ts";
 import type {
   DateRange,
   HassEntity,
@@ -11,7 +11,7 @@ import type {
   NormalizedEntityConfig,
   ScaleConfig,
 } from "./types";
-import { normalizeMaxConcurrent } from "./data/request-queue";
+import { normalizeMaxConcurrent } from "./data/request-queue.ts";
 
 const DEFAULT_MAX_CELLS = 5000;
 const DEFAULT_RAW_HISTORY_HOURS = 24;

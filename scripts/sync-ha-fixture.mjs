@@ -231,46 +231,53 @@ export async function main() {
 
   if (pinnedEntities.length > 0) {
     assertEntitiesExist(allStatesById, pinnedEntities);
-    const pinnedDefinition = {
-      ...groupDefinitions.pinned,
-      range: { days },
-    };
-    Object.assign(
-      statistics,
-      await fetchStatistics(haUrl, token, {
-        start,
-        end,
-        entities: pinnedEntities,
-        period: pinnedDefinition.bucket.interval,
-        types: statisticTypes,
-      }),
-    );
-    views.push(buildView("pinned", pinnedDefinition, allStatesById, pinnedEntities));
   }
-
-  if (sampleConfig.enabled) {
-    const statisticIds = await fetchStatisticIds(haUrl, token);
-    const selected = await collectSampleGroups({
-      haUrl,
-      token,
-      end: generatedAt,
-      statesById: allStatesById,
-      statisticIds,
-      sampleConfig,
-      excludeEntities: new Set(pinnedEntities),
-    });
-
-    for (const group of selected) {
-      Object.assign(statistics, group.statistics);
-      views.push(buildView(group.id, group.definition, allStatesById, group.entities));
-      sampleGroups.push({
-        id: group.id,
-        label: group.definition.label,
-        candidates: group.candidate_count,
-        entities: group.entities,
-        bucket: group.definition.bucket,
-      });
+  const ws = new WebSocket(toWebSocketUrl(haUrl));
+  try {
+    const command = await authenticateRecorder(ws, token);
+    if (pinnedEntities.length > 0) {
+      const pinnedDefinition = {
+        ...groupDefinitions.pinned,
+        range: { days },
+      };
+      Object.assign(
+        statistics,
+        await fetchStatistics(command, {
+          start,
+          end,
+          entities: pinnedEntities,
+          period: pinnedDefinition.bucket.interval,
+          types: statisticTypes,
+        }),
+      );
+      views.push(buildView("pinned", pinnedDefinition, allStatesById, pinnedEntities));
     }
+
+    if (sampleConfig.enabled) {
+      const statisticIds = await fetchStatisticIds(command);
+      const selected = await collectSampleGroups({
+        command,
+        end: generatedAt,
+        statesById: allStatesById,
+        statisticIds,
+        sampleConfig,
+        excludeEntities: new Set(pinnedEntities),
+      });
+
+      for (const group of selected) {
+        Object.assign(statistics, group.statistics);
+        views.push(buildView(group.id, group.definition, allStatesById, group.entities));
+        sampleGroups.push({
+          id: group.id,
+          label: group.definition.label,
+          candidates: group.candidate_count,
+          entities: group.entities,
+          bucket: group.definition.bucket,
+        });
+      }
+    }
+  } finally {
+    ws.close();
   }
 
   const selectedEntities = unique(views.flatMap((view) => configEntities(view.config)));
@@ -481,16 +488,16 @@ export async function fetchAllStates(haUrl, token) {
   return response.json();
 }
 
-async function fetchStatisticIds(haUrl, token) {
-  const response = await callWebSocket(haUrl, token, {
+async function fetchStatisticIds(command) {
+  const response = await command({
     type: "recorder/list_statistic_ids",
   });
   return response ?? [];
 }
 
-async function fetchStatistics(haUrl, token, request) {
+async function fetchStatistics(command, request) {
   return (
-    (await callWebSocket(haUrl, token, {
+    (await command({
       type: "recorder/statistics_during_period",
       start_time: request.start.toISOString(),
       end_time: request.end.toISOString(),
@@ -501,25 +508,43 @@ async function fetchStatistics(haUrl, token, request) {
   );
 }
 
+async function sendRecorderCommand(ws, id, message) {
+  ws.send(JSON.stringify({ ...message, id }));
+  const response = await waitForMessage(
+    ws,
+    (incoming) => incoming.id === id && (incoming.type === undefined || incoming.type === "result"),
+  );
+  if (!response.success) {
+    throw new Error(`Home Assistant WebSocket request failed: ${JSON.stringify(response.error ?? response)}`);
+  }
+  return response.result;
+}
+
 export async function callWebSocket(haUrl, token, message) {
   const ws = new WebSocket(toWebSocketUrl(haUrl));
-  const id = 1;
   try {
     await waitForMessage(ws, (incoming) => incoming.type === "auth_required");
     ws.send(JSON.stringify({ type: "auth", access_token: token }));
-    await waitForMessage(ws, (incoming) => incoming.type === "auth_ok");
-
-    ws.send(JSON.stringify({ id, ...message }));
-
-    const response = await waitForMessage(ws, (incoming) => incoming.id === id);
-    if (!response.success) {
-      throw new Error(`Home Assistant WebSocket request failed: ${JSON.stringify(response.error ?? response)}`);
+    const auth = await waitForMessage(ws, (incoming) => incoming.type === "auth_ok" || incoming.type === "auth_invalid");
+    if (auth.type !== "auth_ok") {
+      throw new Error("Home Assistant WebSocket authentication failed");
     }
-
-    return response.result;
+    return await sendRecorderCommand(ws, 1, message);
   } finally {
     ws.close();
   }
+}
+
+async function authenticateRecorder(ws, token) {
+  await waitForMessage(ws, (message) => message.type === "auth_required");
+  ws.send(JSON.stringify({ type: "auth", access_token: token }));
+  const auth = await waitForMessage(ws, (message) => message.type === "auth_ok" || message.type === "auth_invalid");
+  if (auth.type !== "auth_ok") {
+    throw new Error("Home Assistant WebSocket authentication failed");
+  }
+
+  let nextId = 1;
+  return (message) => sendRecorderCommand(ws, nextId++, message);
 }
 
 function waitForMessage(ws, predicate) {
@@ -563,12 +588,14 @@ function waitForMessage(ws, predicate) {
     ws.addEventListener("message", onMessage);
     ws.addEventListener("error", onError);
     ws.addEventListener("close", onClose);
+    if (typeof ws.readyState === "number" && ws.readyState === (WebSocket.CLOSED ?? 3)) {
+      onClose();
+    }
   });
 }
 
 async function collectSampleGroups({
-  haUrl,
-  token,
+  command,
   end,
   statesById,
   statisticIds,
@@ -612,7 +639,7 @@ async function collectSampleGroups({
       sampleConfig.probe_per_type,
     );
     const range = calculateGroupRange(group.definition, end);
-    const probeStatistics = await fetchStatistics(haUrl, token, {
+    const probeStatistics = await fetchStatistics(command, {
       start: range.start,
       end: range.end,
       entities: probeCandidates.map((candidate) => candidate.entityId),

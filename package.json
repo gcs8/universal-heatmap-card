@@ -7,7 +7,8 @@
   "private": true,
   "packageManager": "npm@11.12.1",
   "scripts": {
-    "build": "tsc --noEmit && vite build",
+    "build": "npm run typecheck && npm run build:bundle",
+    "build:bundle": "vite build",
     "ci:guard": "node scripts/ci-resource-guard.mjs",
     "dev": "vite --host 127.0.0.1",
     "docs:demo-svg": "node scripts/generate-demo-svg.mjs --write",
@@ -17,7 +18,7 @@
     "sync:ha-fixture": "node scripts/sync-ha-fixture.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc --noEmit"
   },
   "keywords": [
     "home-assistant",

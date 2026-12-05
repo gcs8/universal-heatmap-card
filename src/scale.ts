@@ -1,4 +1,4 @@
-import { numberFormat } from "./locale";
+import { numberFormat } from "./locale.ts";
 import type { BucketValue, ColorStop, ScaleConfig, ScaleModel } from "./types";
 
 const DEFAULT_STOPS: ColorStop[] = [

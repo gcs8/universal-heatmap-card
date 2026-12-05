@@ -245,7 +245,7 @@ function* shellCommands(script) {
 }
 
 const installFlags = new Set(["--ignore-scripts", "--no-audit", "--no-fund", "--offline"]);
-const projectScripts = new Set(["build", "ci:guard", "typecheck"]);
+const projectScripts = new Set(["build", "build:bundle", "ci:guard", "typecheck"]);
 
 function allowedPackageCommand(words) {
   const [command, subcommand, ...args] = words;

@@ -1,5 +1,5 @@
-import { calculateRange, estimateCellCount } from "./config";
-import { alignStart } from "./data/buckets";
+import { calculateRange, estimateCellCount } from "./config.ts";
+import { alignStart } from "./data/buckets.ts";
 import type { BucketInterval, DateRange, NormalizedConfig } from "./types";
 
 export const SECTION_GRID_ROW_HEIGHT = 56;
