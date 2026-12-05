@@ -117,7 +117,11 @@ async function fetchStatisticsBuckets(
     period: statisticsPeriodForInterval(config.bucket.interval),
     types: [statType],
   });
-  const rows = response[entity.entity] ?? [];
+  if (!response || typeof response !== "object" || Array.isArray(response)) {
+    throw new Error("Invalid statistics response.");
+  }
+  const rows = Object.hasOwn(response, entity.entity) ? response[entity.entity] : [];
+  if (!Array.isArray(rows)) throw new Error("Invalid statistics response.");
   return statisticsRowsToBuckets(windows, rows, config.bucket.value, "empty");
 }
 
@@ -160,6 +164,9 @@ async function fetchHistoryBuckets(
       "GET",
       `history/period/${range.start.toISOString()}?${query.toString()}&minimal_response&no_attributes`,
     );
+    if (!Array.isArray(response) || !response.every(Array.isArray)) {
+      throw new Error("Invalid history response.");
+    }
     const rows = response.flat();
     return {
       source: "history",

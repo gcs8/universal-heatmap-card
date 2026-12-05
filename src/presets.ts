@@ -201,10 +201,10 @@ export const PRESETS: Record<string, HeatmapPreset> = {
 };
 
 export function resolvePreset(id: string | undefined): HeatmapPreset {
-  if (!id || id === "auto") {
+  if (typeof id !== "string" || !Object.hasOwn(PRESETS, id)) {
     return PRESETS.auto!;
   }
-  return PRESETS[id] ?? PRESETS.auto!;
+  return PRESETS[id]!;
 }
 
 /**

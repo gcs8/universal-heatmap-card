@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { calculateRange, estimateCellCount, normalizeConfig } from "../src/config";
-import type { HomeAssistant } from "../src/types";
+import { resolvePreset } from "../src/presets";
+import type { HomeAssistant, ScaleConfig } from "../src/types";
 
 const hass: HomeAssistant = {
   states: {
@@ -711,5 +712,69 @@ describe("normalizeConfig range validation", () => {
     expect(() =>
       normalizeConfig({ entity: "sensor.room_temperature", range: { days: 30 } }),
     ).not.toThrow();
+  });
+});
+
+describe("configuration input validation", () => {
+  it.each([
+    "", " ", "sensor.a,sensor.b", "sensor.", ".a", "sensor.a.b",
+    "sensor.a b", "sensor.a\n", " sensor.a", "sensor.a\t", "sensor.a\u0000",
+    "toString", "constructor", "__proto__", null, 42,
+  ])("requires a single domain.object_id for %j", (value) => {
+    const entity = value as string;
+    expect(() => normalizeConfig({ entity })).toThrow(/entity/i);
+    expect(() => normalizeConfig({ entities: ["sensor.valid", { entity }] })).toThrow(/entity/i);
+  });
+
+  it("uses only own state entries for names and preset inference", () => {
+    const entity = "sensor.room_temperature";
+    const config = normalizeConfig({ entity }, { ...hass, states: Object.create(hass.states) });
+    expect(config.entities[0]?.name).toBe(entity);
+    expect(config.scale.preset).toBe("auto");
+  });
+
+  it.each(["toString", "constructor", "__proto__"])("uses the default preset for %s", (preset) => {
+    expect(resolvePreset(preset)).toBe(resolvePreset("auto"));
+  });
+
+  const base = { entity: "sensor.example" };
+  const bothLevels = (scale: ScaleConfig) => [
+    { ...base, scale },
+    { entities: [base, { entity: "sensor.second", scale }] },
+  ];
+
+  it.each(["min", "max"])("requires a finite scale.%s at both levels", (key) => {
+    for (const value of [NaN, Infinity, -Infinity, "0", null]) {
+      for (const config of bothLevels({ [key]: value })) {
+        expect(() => normalizeConfig(config)).toThrow(`scale.${key}`);
+      }
+    }
+  });
+
+  it("requires finite stop values and full color tokens at both levels", () => {
+    const colors = [null, 0, {}, "", "000000", "fff", "0#00", "#ffff", "#ggg", "#fff\n",
+      "red", "rgb(1,2)", "rgb(256,0,0)", "rgb(-1,0,0)", "rgb(1.5,0,0)", "rgb(1,2,3) extra"];
+    const invalid = [null, {}, "stops", [null], [42], [{}], Array(1),
+      ...[NaN, Infinity, -Infinity, null, "1"].map((value) => [{ value, color: "#fff" }]),
+      ...colors.map((color) => [{ value: 0, color }])];
+    for (const stops of invalid) {
+      for (const config of bothLevels({ stops: stops as ScaleConfig["stops"] })) {
+        expect(() => normalizeConfig(config)).toThrow("scale.stops");
+      }
+    }
+  });
+
+  it("normalizes both levels to six-digit colors and preserves labels", () => {
+    const scale = { stops: [
+      { value: 0, color: "#aBc", label: "Low" },
+      { value: 1, color: "rgb(0, 16,255)" },
+    ] };
+    for (const config of bothLevels(scale)) {
+      const normalized = normalizeConfig(config);
+      expect((normalized.entities[1]?.scale ?? normalized.scale).stops).toEqual([
+        { value: 0, color: "#aabbcc", label: "Low" }, { value: 1, color: "#0010ff" },
+      ]);
+    }
+    expect(scale.stops[0]?.color).toBe("#aBc");
   });
 });

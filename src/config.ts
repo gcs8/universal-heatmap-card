@@ -1,4 +1,5 @@
 import { inferPresetFromEntity, presetScaleForEntity, resolvePreset } from "./presets";
+import { normalizeScaleConfig } from "./scale";
 import type {
   DateRange,
   HassEntity,
@@ -16,6 +17,15 @@ const DEFAULT_RAW_HISTORY_HOURS = 24;
 const DEFAULT_REFRESH_INTERVAL = 300;
 const DATE_ONLY_RANGE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
+export function getEntityState(
+  hass: HomeAssistant | undefined,
+  entityId: string | undefined,
+): HassEntity | undefined {
+  return entityId !== undefined && hass?.states && Object.hasOwn(hass.states, entityId)
+    ? hass.states[entityId]
+    : undefined;
+}
+
 export function normalizeConfig(
   config: HeatmapCardConfig,
   hass?: HomeAssistant,
@@ -32,7 +42,7 @@ export function normalizeConfig(
   const activeEntity =
     (Number.isInteger(activeIndex) && activeIndex >= 0 ? entities[activeIndex] : undefined) ??
     entities[0];
-  const stateObj = activeEntity ? hass?.states[activeEntity.entity] : undefined;
+  const stateObj = getEntityState(hass, activeEntity?.entity);
   const inferredPreset = inferPresetFromEntity(stateObj);
   const scalePresetName = config.scale?.preset ?? inferredPreset;
   const preset = resolvePreset(scalePresetName);
@@ -75,7 +85,7 @@ export function normalizeConfig(
     },
     scale: {
       ...presetScaleForEntity(preset, stateObj),
-      ...config.scale,
+      ...normalizeScaleConfig(config.scale ?? {}),
       preset: scalePresetName,
     },
     layout: {
@@ -121,14 +131,18 @@ function normalizeEntities(
 ): NormalizedEntityConfig[] {
   const source = config.entities?.length
     ? config.entities
-    : config.entity
+    : config.entity !== undefined
       ? [{ entity: config.entity }]
       : [];
 
   return source.map((entry) => {
     const entityConfig: HeatmapEntityConfig =
       typeof entry === "string" ? { entity: entry } : entry;
-    const stateObj = hass?.states[entityConfig.entity];
+    const entityId = entityConfig?.entity;
+    if (typeof entityId !== "string" || !/^[a-z0-9_]+\.[a-z0-9_]+$/.test(entityId)) {
+      throw new Error("Each entity must be a single domain.object_id.");
+    }
+    const stateObj = getEntityState(hass, entityId);
     const friendlyName =
       entityConfig.name ??
       (stateObj && hass?.formatEntityName
@@ -157,9 +171,9 @@ function resolveEntityScale(
   scale: ScaleConfig | undefined,
   stateObj?: HassEntity,
 ): ScaleConfig | undefined {
-  if (!scale?.preset) {
-    return scale;
-  }
+  if (!scale) return scale;
+  const normalized = normalizeScaleConfig(scale);
+  if (!scale.preset) return normalized;
 
   const presetScale = presetScaleForEntity(resolvePreset(scale.preset), stateObj);
   return {
@@ -168,7 +182,7 @@ function resolveEntityScale(
     unit: undefined,
     stops: undefined,
     ...presetScale,
-    ...scale,
+    ...normalized,
   };
 }
 
