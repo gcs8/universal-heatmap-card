@@ -1,3 +1,4 @@
+import { restoreTimeZone, withTimeZone } from "./helpers/tz";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { calculateRange, normalizeConfig } from "../src/config";
 import { generateBucketWindows } from "../src/data/buckets";
@@ -18,6 +19,8 @@ import {
 } from "../src/layout";
 
 describe("sections layout estimates", () => {
+  const now = new Date(2026, 4, 15, 12);
+
   it("keeps the complete grid inside the bitmap across widths, axes and value modes", () => {
     for (const interval of ["5minute", "hour", "day", "week", "month"] as const) {
       const cols = columnsForInterval(interval, 288);
@@ -46,7 +49,7 @@ describe("sections layout estimates", () => {
         entity: "sensor.a", range: { start: "2026-01-01", end: "2026-01-02" },
         bucket: { interval }, tiles,
       });
-      expect(estimateCanvasHeight(config, width)).toBe(height);
+      expect(estimateCanvasHeight(config, width, now)).toBe(height);
     }
   });
 
@@ -82,7 +85,7 @@ describe("sections layout estimates", () => {
       navigation: { mode: "tabs" },
     });
 
-    expect(estimateSectionGridRows(config)).toBe(9);
+    expect(estimateSectionGridRows(config, {}, now)).toBe(9);
   });
 
   it("keeps daily diagnostic cards shorter than dense hourly cards", () => {
@@ -99,8 +102,8 @@ describe("sections layout estimates", () => {
       scale: { preset: "temperature" },
     });
 
-    expect(estimateSectionGridRows(daily)).toBeLessThan(estimateSectionGridRows(hourly));
-    expect(estimateMasonryCardSize(hourly)).toBeGreaterThan(estimateSectionGridRows(hourly));
+    expect(estimateSectionGridRows(daily, {}, now)).toBeLessThan(estimateSectionGridRows(hourly, {}, now));
+    expect(estimateMasonryCardSize(hourly, {}, now)).toBeGreaterThan(estimateSectionGridRows(hourly, {}, now));
   });
 
   it("reserves larger cells when tile values are enabled", () => {
@@ -118,8 +121,8 @@ describe("sections layout estimates", () => {
       tiles: { show_values: true },
     });
 
-    expect(estimateCanvasHeight(withValues, 640)).toBeGreaterThan(estimateCanvasHeight(plain, 640));
-    expect(estimateMasonryCardSize(withValues)).toBeGreaterThanOrEqual(estimateMasonryCardSize(plain));
+    expect(estimateCanvasHeight(withValues, 640, now)).toBeGreaterThan(estimateCanvasHeight(plain, 640, now));
+    expect(estimateMasonryCardSize(withValues, {}, now)).toBeGreaterThanOrEqual(estimateMasonryCardSize(plain, {}, now));
   });
 
   it("reserves value-label room when the on-card toggle is enabled", () => {
@@ -137,7 +140,7 @@ describe("sections layout estimates", () => {
       tiles: { show_value_toggle: true },
     });
 
-    expect(estimateCanvasHeight(withToggle, 640)).toBeGreaterThan(estimateCanvasHeight(plain, 640));
+    expect(estimateCanvasHeight(withToggle, 640, now)).toBeGreaterThan(estimateCanvasHeight(plain, 640, now));
   });
 });
 
@@ -148,9 +151,7 @@ describe("hour grid placement across DST transitions (America/New_York)", () => 
     process.env.TZ = "America/New_York";
   });
 
-  afterAll(() => {
-    process.env.TZ = originalTz;
-  });
+  afterAll(() => restoreTimeZone(originalTz));
 
   function hourBuckets(startIso: string, count: number): Array<{ start: Date }> {
     const startMs = new Date(startIso).getTime();
@@ -195,7 +196,6 @@ describe("hour grid placement across DST transitions (America/New_York)", () => 
   });
 
   it("matches rendered rows across representative local time-zone transitions", () => {
-    const previousTz = process.env.TZ;
     const cases = [
       { tz: "America/New_York", start: "2026-03-07T12:34:00", end: "2026-03-10T07:11:00" },
       { tz: "Europe/Berlin", start: "2026-10-24T12:34:00", end: "2026-10-27T07:11:00" },
@@ -203,16 +203,13 @@ describe("hour grid placement across DST transitions (America/New_York)", () => 
       { tz: "Pacific/Apia", start: "2011-12-28T12:34:00", end: "2012-01-02T07:11:00" },
     ];
 
-    try {
-      for (const { tz, start, end } of cases) {
-        process.env.TZ = tz;
+    for (const { tz, start, end } of cases) {
+      withTimeZone(tz, () => {
         const range = calculateRange({ start, end, align: "rolling" });
         const windows = generateBucketWindows(range, "hour");
         const rendered = placeBucketsOnGrid(windows, "hour");
         expect(countHourlyGridRows(range), tz).toBe(rendered.rows);
-      }
-    } finally {
-      process.env.TZ = previousTz;
+      });
     }
   });
 

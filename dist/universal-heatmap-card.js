@@ -2211,7 +2211,7 @@ var Hn = `${at}-editor`, Un = class extends Error {
 		if (!e || e.entities.length <= 1) return D;
 		if (e.navigation.mode === "dropdown") return T`
         <div class="nav">
-          <select @change=${this._handleSelectChange}>
+          <select aria-label="Select entity" @change=${this._handleSelectChange}>
             ${e.entities.map((e, t) => T`
                 <option value=${t} ?selected=${t === this._activeIndex}>
                   ${e.name}

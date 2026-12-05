@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   resetHeatmapRequestQueueForTests,
   scheduleHeatmapRequest,
 } from "../src/data/request-queue";
+
+afterEach(resetHeatmapRequestQueueForTests);
 
 function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
@@ -10,7 +12,6 @@ function tick(): Promise<void> {
 
 describe("scheduleHeatmapRequest", () => {
   it("limits concurrent heatmap requests", async () => {
-    resetHeatmapRequestQueueForTests();
     const started: number[] = [];
     const resolvers: Array<() => void> = [];
 

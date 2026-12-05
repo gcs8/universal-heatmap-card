@@ -10,8 +10,8 @@ import { fetchHeatmapBuckets } from "../src/data/provider";
 import type { HomeAssistant } from "../src/types";
 
 const range = {
-  start: new Date("2026-05-01T00:00:00Z"),
-  end: new Date("2026-05-01T03:00:00Z"),
+  start: new Date(2026, 4, 1),
+  end: new Date(2026, 4, 1, 3),
 };
 
 function sumConfig(provider: "statistics" | "auto" | "history") {
@@ -65,9 +65,9 @@ describe("per-bucket sum semantics", () => {
     const buckets = historyRowsToBuckets(
       windows,
       [
-        { state: "100", last_changed: "2026-05-01T00:05:00Z" },
-        { state: "103", last_changed: "2026-05-01T00:55:00Z" },
-        { state: "0", last_changed: "2026-05-01T01:05:00Z" },
+        { state: "100", last_changed: new Date(2026, 4, 1, 0, 5).toISOString() },
+        { state: "103", last_changed: new Date(2026, 4, 1, 0, 55).toISOString() },
+        { state: "0", last_changed: new Date(2026, 4, 1, 1, 5).toISOString() },
       ],
       "sum",
       "empty",
@@ -106,8 +106,8 @@ describe("per-bucket sum semantics", () => {
         "sensor.example_energy": [{ start: range.start.toISOString(), sum: 1000 }],
       }) as T,
       callApi: async <T>(): Promise<T> => [[
-        { state: "100", last_changed: "2026-05-01T00:05:00Z" },
-        { state: "103", last_changed: "2026-05-01T00:55:00Z" },
+        { state: "100", last_changed: new Date(2026, 4, 1, 0, 5).toISOString() },
+        { state: "103", last_changed: new Date(2026, 4, 1, 0, 55).toISOString() },
       ]] as T,
     };
     const config = sumConfig("auto");

@@ -1,3 +1,4 @@
+import { restoreTimeZone } from "./helpers/tz";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { calculateRange, estimateCellCount, normalizeConfig } from "../src/config";
 import { resolvePreset } from "../src/presets";
@@ -612,13 +613,7 @@ describe("calculateRange across DST transitions", () => {
     process.env.TZ = "America/New_York";
   });
 
-  afterAll(() => {
-    if (originalTz === undefined) {
-      delete process.env.TZ;
-    } else {
-      process.env.TZ = originalTz;
-    }
-  });
+  afterAll(() => restoreTimeZone(originalTz));
 
   it("parses exact date-only range boundaries as local midnight", () => {
     const range = calculateRange({
@@ -640,12 +635,9 @@ describe("calculateRange across DST transitions", () => {
   });
 
   it("keeps day-aligned hour windows on local midnight when the day is 23 or 25 hours", () => {
-    // Guard: if the runtime ignored the TZ switch there is no transition to test.
     const springOffset = new Date(2026, 2, 8, 12).getTimezoneOffset();
     const winterOffset = new Date(2026, 2, 7, 12).getTimezoneOffset();
-    if (springOffset === winterOffset) {
-      return;
-    }
+    expect(springOffset).not.toBe(winterOffset);
 
     const springForward = calculateRange({ hours: 24, align: "day" }, new Date(2026, 2, 8, 15));
     expect(springForward.start.getTime()).toBe(new Date(2026, 2, 8, 0, 0, 0, 0).getTime());

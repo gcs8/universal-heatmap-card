@@ -1,3 +1,4 @@
+import { restoreTimeZone } from "./helpers/tz";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { calculateRange, normalizeConfig } from "../src/config";
 import { fetchHeatmapBuckets } from "../src/data/provider";
@@ -6,10 +7,7 @@ import type { HeatmapCardConfig, HomeAssistant } from "../src/types";
 const originalTz = process.env.TZ;
 beforeAll(() => { process.env.TZ = "America/New_York"; });
 afterEach(() => vi.useRealTimers());
-afterAll(() => {
-  if (originalTz === undefined) delete process.env.TZ;
-  else process.env.TZ = originalTz;
-});
+afterAll(() => restoreTimeZone(originalTz));
 
 type Case = {
   name: string;
