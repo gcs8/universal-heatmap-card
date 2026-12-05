@@ -1,4 +1,4 @@
-import { calculateRange, estimateCellCount } from "../config";
+import { calculateRange, estimateCellCountForRange } from "../config";
 import type {
   BucketValue,
   DateRange,
@@ -34,7 +34,7 @@ export async function fetchHeatmapBuckets(
   const fetchTime = new Date(now);
   const maxCells = config.data.max_cells;
   const range = calculateRange(config.range, fetchTime);
-  const cellCount = estimateCellCount(config, fetchTime);
+  const cellCount = estimateCellCountForRange(range, config.bucket.interval);
   const windows = cellCount > maxCells ? null : generateBucketWindows(range, config.bucket.interval, maxCells);
   if (windows === null) {
     return {

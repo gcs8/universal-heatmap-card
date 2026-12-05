@@ -8,6 +8,8 @@ const DEFAULT_STOPS: ColorStop[] = [
 ];
 
 const FALLBACK_COLOR = "#999999";
+const numberFormats = new Map<string, Intl.NumberFormat>();
+const parsedStops = new WeakMap<ColorStop, { color: string; rgb: Rgb | null }>();
 
 export function normalizeScaleConfig(scale: ScaleConfig): ScaleConfig {
   for (const bound of ["min", "max"] as const) {
@@ -37,24 +39,34 @@ export function normalizeScaleConfig(scale: ScaleConfig): ScaleConfig {
 
 export function buildScale(buckets: BucketValue[], options: ScaleConfig): ScaleModel {
   const config = normalizeScaleConfig(options);
-  const allValues = buckets
-    .map((bucket) => bucket.value)
-    .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
-
+  const fixed = Number.isFinite(config.min) && Number.isFinite(config.max);
+  const clip = fixed ? null : normalizeOutlierClip(config.outlier_clip);
+  const values: number[] | undefined = clip ? [] : undefined;
+  let minValue = Infinity;
+  let maxValue = -Infinity;
+  let minNonZero = Infinity;
+  let maxNonZero = -Infinity;
+  for (const { value } of buckets) {
+    if (value === null || !Number.isFinite(value)) continue;
+    // Stable sort used the first minimum and last maximum (including signed zero).
+    if (value < minValue) minValue = value;
+    if (value >= maxValue) maxValue = value;
+    if (!fixed && value !== 0) {
+      if (value < minNonZero) minNonZero = value;
+      if (value > maxNonZero) maxNonZero = value;
+    }
+    values?.push(value);
+  }
   // Ignoring zero must only drop zeros. Negative values are real data and stay
   // in the domain; the auto heuristic is meant for non-negative sensors only.
-  const nonZeroValues = allValues.filter((value) => value !== 0);
-  const shouldIgnoreZero =
+  const ignoreZero =
     config.ignore_zero === true ||
-    (config.ignore_zero !== false &&
-      nonZeroValues.length > 0 &&
-      allValues.some((value) => value === 0) &&
-      !allValues.some((value) => value < 0));
-  const values = shouldIgnoreZero ? nonZeroValues : allValues;
-  const clippedRange = calculateDataRange(values, config.outlier_clip);
-  const dataMin = clippedRange.min;
-  const dataMax = clippedRange.max;
-  const { min, max } = resolveBounds(config, dataMin, dataMax);
+    (config.ignore_zero !== false && minValue === 0 && maxValue > 0);
+  const dataMin = ignoreZero ? minNonZero : minValue;
+  const dataMax = ignoreZero ? maxNonZero : maxValue;
+  const { min, max } = fixed
+    ? resolveBounds(config, 0, 1)
+    : calculateDataRange(config, dataMin, dataMax, clip, ignoreZero ? values?.filter((v) => v !== 0) : values);
   const rawStops = config.stops?.length ? config.stops : DEFAULT_STOPS;
   const stops = normalizeStops(rawStops, min, max, config.invert ?? false);
   const sensitivity = normalizeSensitivity(config.sensitivity);
@@ -65,8 +77,8 @@ export function buildScale(buckets: BucketValue[], options: ScaleConfig): ScaleM
     unit: config.unit,
     sensitivity,
     stops,
-    clippedLow: allValues.some((value) => value < min),
-    clippedHigh: allValues.some((value) => value > max),
+    clippedLow: minValue < min,
+    clippedHigh: maxValue > max,
   };
 }
 
@@ -93,7 +105,7 @@ export function colorForValue(value: number | null, scale: ScaleModel): string {
     }
     if (clipped >= left.value && clipped <= right.value) {
       const t = positionInRange(clipped, left.value, right.value);
-      return interpolateColor(left.color, right.color, t);
+      return interpolateColor(left, right, t);
     }
   }
 
@@ -120,9 +132,14 @@ export function formatValue(value: number | null, scale: ScaleModel, locale?: st
   const absolute = Math.abs(value);
   const maximumFractionDigits = absolute >= 100 ? 0 : absolute >= 10 ? 1 : 2;
   const normalized = absolute < 0.5 * 10 ** -maximumFractionDigits ? 0 : value;
-  const formatted = numberFormat(locale, {
-    maximumFractionDigits,
-  }).format(normalized);
+  const key = locale === undefined ? String(maximumFractionDigits) : `${maximumFractionDigits}:${locale}`;
+  let format = numberFormats.get(key);
+  if (!format) {
+    format = numberFormat(locale, { maximumFractionDigits });
+    if (numberFormats.size >= 32) numberFormats.clear();
+    numberFormats.set(key, format);
+  }
+  const formatted = format.format(normalized);
 
   return scale.unit ? `${formatted} ${scale.unit}` : formatted;
 }
@@ -197,40 +214,35 @@ function normalizeStops(
       const fraction = invert ? 1 - stop.value : stop.value;
       return { ...stop, value: valueAtPosition(min, max, fraction) };
     }
-    if (!invert) return stop;
+    if (!invert) {
+      stopRgb(stop);
+      return stop;
+    }
     // Subtract from the nearer endpoint first to avoid overflowing min + max.
     const value = stop.value - min < max - stop.value
       ? max - (stop.value - min)
       : min + (max - stop.value);
-    return { ...stop, value };
+    const mirrored = { ...stop, value };
+    stopRgb(mirrored);
+    return mirrored;
   }).sort((a, b) => a.value - b.value);
 }
 
 function calculateDataRange(
-  values: number[],
-  outlierClip: ScaleConfig["outlier_clip"],
+  config: ScaleConfig,
+  min: number,
+  max: number,
+  clip: ReturnType<typeof normalizeOutlierClip>,
+  values: number[] | undefined,
 ): { min: number; max: number } {
-  if (values.length === 0) {
-    return { min: 0, max: 1 };
+  if (min === Infinity) return resolveBounds(config, 0, 1);
+  if (clip && values) {
+    const sorted = values.sort((a, b) => a - b);
+    const low = percentileNearest(sorted, clip.low);
+    const high = percentileNearest(sorted, clip.high);
+    if (high > low) return resolveBounds(config, low, high);
   }
-
-  const sorted = [...values].sort((a, b) => a - b);
-  const clip = normalizeOutlierClip(outlierClip);
-  if (!clip) {
-    return {
-      min: sorted[0] ?? 0,
-      max: sorted[sorted.length - 1] ?? 1,
-    };
-  }
-
-  const min = percentileNearest(sorted, clip.low);
-  const max = percentileNearest(sorted, clip.high);
-  return max <= min
-    ? {
-        min: sorted[0] ?? 0,
-        max: sorted[sorted.length - 1] ?? min + 1,
-      }
-    : { min, max };
+  return resolveBounds(config, min, max);
 }
 
 function normalizeOutlierClip(
@@ -303,9 +315,17 @@ function valueToSensitiveScaleValue(value: number, scale: ScaleModel): number {
   return valueAtPosition(scale.min, scale.max, sensitivePosition);
 }
 
-function interpolateColor(left: string, right: string, t: number): string {
-  const a = parseColor(left);
-  const b = parseColor(right);
+function stopRgb(stop: ColorStop): Rgb | null {
+  const cached = parsedStops.get(stop);
+  if (cached && cached.color === stop.color) return cached.rgb;
+  const rgb = parseColor(stop.color);
+  parsedStops.set(stop, { color: stop.color, rgb });
+  return rgb;
+}
+
+function interpolateColor(left: ColorStop, right: ColorStop, t: number): string {
+  const a = stopRgb(left);
+  const b = stopRgb(right);
   if (!a || !b || !Number.isFinite(t)) {
     return FALLBACK_COLOR;
   }

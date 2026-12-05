@@ -319,10 +319,13 @@ function subtractLocalHours(date: Date, hours: number): Date {
 }
 
 export function estimateCellCount(config: NormalizedConfig, now = new Date()): number {
-  const range = calculateRange(config.range, now);
+  return estimateCellCountForRange(calculateRange(config.range, now), config.bucket.interval);
+}
+
+export function estimateCellCountForRange(range: DateRange, interval: NormalizedConfig["bucket"]["interval"]): number {
   const hours = (range.end.getTime() - range.start.getTime()) / 3_600_000;
 
-  switch (config.bucket.interval) {
+  switch (interval) {
     case "5minute":
       return Math.ceil(hours * 12);
     case "hour":

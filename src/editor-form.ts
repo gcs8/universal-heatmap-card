@@ -24,6 +24,54 @@ export interface EditorFormConfig extends Record<string, unknown> {
   computeHelper: (schema: { name?: string }) => string | undefined;
 }
 
+const labels: Record<string, string> = {
+  title: "Title",
+  entities: "Entities",
+  debug: "Debug logging",
+  hours: "Hours",
+  days: "Days",
+  refresh_interval: "Refresh interval",
+  defer_until_visible: "Load when visible",
+  max_concurrent_requests: "Concurrent recorder requests",
+  max_cells: "Maximum cells",
+  interval: "Interval",
+  value: "Value",
+  provider: "Provider",
+  preset: "Scale preset",
+  min: "Minimum value",
+  max: "Maximum value",
+  unit: "Display unit",
+  sensitivity: "Scale tuning",
+  outlier_clip: "Outlier clip",
+  show_values: "Show values in cells",
+  show_value_toggle: "Show value toggle on card",
+  align: "Alignment",
+};
+
+const helpers: Record<string, string> = {
+  entities: "Choose one or more numeric sensor entities. Existing YAML names and per-entity options are preserved for unchanged entities.",
+  debug: "Writes cache and timing details to the browser console. Leave off unless diagnosing.",
+  title: "Optional card title. Leave blank to use the active entity name.",
+  hours: "Optional rolling or fixed-hour window. Usually leave empty when using days.",
+  days: "Number of days to show. Hourly fixed-day heatmaps use full local days.",
+  align: "Fixed days align to local midnight and render stable 00:00-23:59 columns. Rolling ends at the current time.",
+  interval: "Bucket width for the heatmap cells.",
+  value: "Recorder statistic or history value to aggregate into each bucket.",
+  provider: "Auto prefers recorder statistics and falls back to capped raw history when needed.",
+  preset: "Unit-aware color and bucket defaults. Auto infers from device class, unit, and entity name.",
+  min: "Optional fixed lower scale bound. Leave empty to auto-range from observed bucket values.",
+  max: "Optional fixed upper scale bound. Leave empty to auto-range from observed bucket values.",
+  unit: "Optional label suffix for summary and legend values.",
+  show_values: "Draw compact bucket values inside each tile. Off by default; works best when the card has enough width for larger cells.",
+  show_value_toggle: "Adds a compact 123 button beside the current value chip so values can be toggled without opening edit mode.",
+  refresh_interval: "Minimum seconds between recorder refreshes during Home Assistant updates. Set to 0 to reuse cached series without a timed refresh.",
+  defer_until_visible: "Keeps off-screen cards from asking recorder for history until they scroll near the viewport.",
+  max_concurrent_requests: "Shared browser-side limit for recorder/history requests from this card type. Default is 2.",
+  max_cells: "Maximum number of heatmap cells to load for the selected range.",
+  sensitivity: "Higher values exaggerate close differences; lower values soften peaky data.",
+  outlier_clip: "Percentile trim for auto-range scaling. Leave empty for full observed range.",
+};
+
 export function buildEditorFormConfig(): EditorFormConfig {
   const rangeAlignments = [
     { value: "day", label: "Fixed days, 00:00-23:59" },
@@ -110,55 +158,9 @@ export function buildEditorFormConfig(): EditorFormConfig {
       },
     ],
     computeLabel: (schema: { name?: string }) => {
-      const labels: Record<string, string> = {
-        title: "Title",
-        entities: "Entities",
-        debug: "Debug logging",
-        hours: "Hours",
-        days: "Days",
-        refresh_interval: "Refresh interval",
-        defer_until_visible: "Load when visible",
-        max_concurrent_requests: "Concurrent recorder requests",
-        max_cells: "Maximum cells",
-        interval: "Interval",
-        value: "Value",
-        provider: "Provider",
-        preset: "Scale preset",
-        min: "Minimum value",
-        max: "Maximum value",
-        unit: "Display unit",
-        sensitivity: "Scale tuning",
-        outlier_clip: "Outlier clip",
-        show_values: "Show values in cells",
-        show_value_toggle: "Show value toggle on card",
-        align: "Alignment",
-      };
       return schema.name && Object.hasOwn(labels, schema.name) ? labels[schema.name] : undefined;
     },
     computeHelper: (schema: { name?: string }) => {
-      const helpers: Record<string, string> = {
-        entities: "Choose one or more numeric sensor entities. Existing YAML names and per-entity options are preserved for unchanged entities.",
-        debug: "Writes cache and timing details to the browser console. Leave off unless diagnosing.",
-        title: "Optional card title. Leave blank to use the active entity name.",
-        hours: "Optional rolling or fixed-hour window. Usually leave empty when using days.",
-        days: "Number of days to show. Hourly fixed-day heatmaps use full local days.",
-        align: "Fixed days align to local midnight and render stable 00:00-23:59 columns. Rolling ends at the current time.",
-        interval: "Bucket width for the heatmap cells.",
-        value: "Recorder statistic or history value to aggregate into each bucket.",
-        provider: "Auto prefers recorder statistics and falls back to capped raw history when needed.",
-        preset: "Unit-aware color and bucket defaults. Auto infers from device class, unit, and entity name.",
-        min: "Optional fixed lower scale bound. Leave empty to auto-range from observed bucket values.",
-        max: "Optional fixed upper scale bound. Leave empty to auto-range from observed bucket values.",
-        unit: "Optional label suffix for summary and legend values.",
-        show_values: "Draw compact bucket values inside each tile. Off by default; works best when the card has enough width for larger cells.",
-        show_value_toggle: "Adds a compact 123 button beside the current value chip so values can be toggled without opening edit mode.",
-        refresh_interval: "Minimum seconds between recorder refreshes during Home Assistant updates. Set to 0 to cache until the card config changes.",
-        defer_until_visible: "Keeps off-screen cards from asking recorder for history until they scroll near the viewport.",
-        max_concurrent_requests: "Shared browser-side limit for recorder/history requests from this card type. Default is 2.",
-        max_cells: "Maximum number of heatmap cells to load for the selected range.",
-        sensitivity: "Higher values exaggerate close differences; lower values soften peaky data.",
-        outlier_clip: "Percentile trim for auto-range scaling. Leave empty for full observed range.",
-      };
       return schema.name && Object.hasOwn(helpers, schema.name) ? helpers[schema.name] : undefined;
     },
   };

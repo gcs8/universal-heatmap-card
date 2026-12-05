@@ -79,6 +79,17 @@ describe("scale", () => {
     expect(formatValue(42.25, scale, language)).toBe(formatValue(42.25, scale, expected));
   });
 
+  it("honors stop color edits after normalization and falls back on non-canonical colors", () => {
+    const scale = buildScale(buckets, {
+      min: 0, max: 100, stops: [{ value: 0, color: "#000" }, { value: 1, color: "#fff" }],
+    });
+    expect(colorForValue(50, scale)).toBe("rgb(128, 128, 128)");
+    scale.stops[1]!.color = "#f00";
+    expect(colorForValue(50, scale)).toBe("rgb(128, 0, 0)");
+    scale.stops[1]!.color = "red";
+    expect(colorForValue(50, scale)).toBe("#999999");
+  });
+
   it("interpolates colors", () => {
     const scale = buildScale(buckets, {
       min: 0,

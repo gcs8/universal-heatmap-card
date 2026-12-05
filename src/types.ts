@@ -225,8 +225,8 @@ export interface StatisticsRow {
 
 export interface HistoryStateRow {
   state: string;
-  last_changed?: string;
-  last_updated?: string;
+  last_changed?: string | number;
+  last_updated?: string | number;
 }
 
 export interface ScaleModel {
