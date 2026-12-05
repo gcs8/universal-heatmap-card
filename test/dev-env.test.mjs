@@ -68,7 +68,8 @@ it("exports recorder source metadata with the connection URL omitted", async () 
       close() {}
     });
 
-    await import("../scripts/sync-ha-fixture.mjs");
+    const { main } = await import("../scripts/sync-ha-fixture.mjs");
+    await main();
     const fixture = JSON.parse(await readFile(out, "utf8"));
     expect(fixture.source.kind).toBe("home_assistant_recorder_statistics");
     expect(fixture.source).not.toHaveProperty("url");

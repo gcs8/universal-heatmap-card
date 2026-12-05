@@ -233,6 +233,7 @@ data:
 - With raw history, `sum` adds the numeric samples within each bucket. It is not a meter delta and depends on sample frequency. Automatic fallback can therefore change the meaning of a `sum` bucket and reports a warning when statistics are unavailable. For cumulative energy or water meters, use `data.provider: statistics` with `bucket.value: sum` or `change` to avoid sample-sum fallback. The card uses the recorder's change values as returned, including its reset handling; it does not difference cumulative totals itself.
 - Dense windows are bounded by `data.max_cells`; raise it deliberately if you really want a larger grid.
 - Wide dashboards are protected by lazy loading and a shared request queue. Off-screen cards wait until they are near the viewport, repeated Home Assistant state updates reuse the in-flight load for the same card, and `data.max_concurrent_requests` defaults to `2`.
+- Choosing `scale.preset: auto` or omitting the preset infers scale, bucket, and range defaults from the active entity. Unrecognized sensors use a relative scale and daily means. Explicit settings take precedence.
 - Multi-entity cards work best when all entities share comparable bucket semantics and units. Per-entity `scale` overrides are supported.
 - Binary runtime aggregation is planned, but not ready yet. `percent_on` and `duration_on` are reserved bucket values for that pass.
 - The graphical editor covers common single- and multi-entity options, including reordered entity lists, entity display aliases, fixed/rolling alignment, scale preset, fixed min/max, sensitivity, outlier clipping, optional tile value labels, and the on-card value toggle. Use YAML mode for custom color stops, per-entity scale overrides, and unusual nested config.
@@ -264,7 +265,7 @@ npm run docs:demo-svg
 
 ### Local Home Assistant Fixture
 
-The demo can switch between generated data and a local static Home Assistant export. The real fixture and local sync config are intentionally gitignored.
+The fixture exporter uses Node.js 22.18 or later to load the same presets as the card. The demo can switch between generated data and a local static Home Assistant export. The real fixture and local sync config are intentionally gitignored.
 
 Store `HA_URL` and `HA_TOKEN` in an env file outside the repository. Set `HA_FIXTURE_ENV` to the file's path, or pass it with `--env`. Git ignores `.env`, `.env.*`, and `*.env` files. The Vite dev server denies access to those files and to `local-sync-config.json`.
 

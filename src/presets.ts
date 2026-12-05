@@ -32,6 +32,11 @@ const comfortStopsCelsius: ColorStop[] = [
   { value: 29.5, color: "#d94841", label: "Hot" },
 ];
 
+const comfortStopsKelvin = comfortStopsCelsius.map((stop) => ({
+  ...stop,
+  value: stop.value + 273.15,
+}));
+
 const thresholdStops: ColorStop[] = [
   { value: 0, color: "#2f6f9f" },
   { value: 50, color: "#5aa469" },
@@ -196,7 +201,14 @@ export const PRESETS: Record<string, HeatmapPreset> = {
     label: "Signal Quality",
     range: { days: 30 },
     bucket: { interval: "day", value: "min" },
-    scale: { preset: "signal_quality", stops: relativeThresholdStops },
+    scale: {
+      preset: "signal_quality",
+      stops: [
+        { value: 0, color: "#c44536" },
+        { value: 0.5, color: "#f2c14e" },
+        { value: 1, color: "#5aa469" },
+      ],
+    },
   },
 };
 
@@ -207,20 +219,30 @@ export function resolvePreset(id: string | undefined): HeatmapPreset {
   return PRESETS[id]!;
 }
 
-/**
- * Returns the preset's scale adjusted for the entity it will color. Presets
- * with absolute stops are unit-bound; the temperature preset carries
- * Fahrenheit bands and swaps to the Celsius set when the entity reports °C.
- */
+// Compatibility normalization expands the single-character ℃ and ℉ unit symbols.
+export function normalizeUnit(value: unknown): string {
+  return String(value ?? "").trim().normalize("NFKC").toLowerCase();
+}
+
 export function presetScaleForEntity(preset: HeatmapPreset, stateObj?: HassEntity): ScaleConfig {
   if (preset.id !== "temperature") {
     return preset.scale;
   }
-  const unit = String(stateObj?.attributes.unit_of_measurement ?? "").trim().toLowerCase();
-  if (unit !== "°c") {
-    return preset.scale;
+  const unit = normalizeUnit(stateObj?.attributes.unit_of_measurement);
+  if (unit === "k") {
+    return { ...preset.scale, stops: comfortStopsKelvin, unit: "K" };
   }
-  return { ...preset.scale, stops: comfortStopsCelsius };
+  const deviceClass = String(stateObj?.attributes.device_class ?? "").toLowerCase();
+  if (unit === "°c" || (unit === "c" && deviceClass === "temperature")) {
+    return { ...preset.scale, stops: comfortStopsCelsius };
+  }
+  return preset.scale;
+}
+
+const pressureUnits = new Set(["pa", "hpa", "kpa", "mpa", "mbar", "bar", "psi", "inhg", "mmhg", "inh2o"]);
+
+export function isPressureMetric(deviceClass: string, unit: string): boolean {
+  return deviceClass === "pressure" || deviceClass === "atmospheric_pressure" || pressureUnits.has(unit);
 }
 
 export function inferPresetFromEntity(stateObj?: HassEntity): string {
@@ -231,16 +253,28 @@ export function inferPresetFromEntity(stateObj?: HassEntity): string {
   const entityId = stateObj.entity_id;
   const domain = entityId.split(".")[0] ?? "";
   const deviceClass = String(stateObj.attributes.device_class ?? "").toLowerCase();
-  const unit = String(stateObj.attributes.unit_of_measurement ?? "").toLowerCase();
+  const unit = normalizeUnit(stateObj.attributes.unit_of_measurement);
   const name = String(stateObj.attributes.friendly_name ?? entityId).toLowerCase();
 
   if (domain === "binary_sensor") {
     return "binary_runtime";
   }
-  if (deviceClass === "temperature" || unit === "°f" || unit === "°c") {
+  const normalizedName = `${name} ${entityId}`.replaceAll("_", " ");
+  const kelvinTemperature =
+    unit === "k" &&
+    !deviceClass &&
+    /\btemp(?:erature)?\b/i.test(normalizedName) &&
+    !/colou?r/i.test(normalizedName);
+  if (deviceClass === "temperature" || unit === "°f" || unit === "°c" || kelvinTemperature) {
     return "temperature";
   }
-  if (deviceClass === "humidity" || unit === "%") {
+  if (deviceClass === "humidity") {
+    return "humidity";
+  }
+  if (deviceClass === "signal_strength") {
+    return "signal_quality";
+  }
+  if (unit === "%") {
     // Percent battery sensors without a device_class must resolve here, but
     // a battery name must not override an explicit conflicting device_class.
     if (deviceClass === "battery" || (!deviceClass && name.includes("battery"))) {
@@ -266,16 +300,18 @@ export function inferPresetFromEntity(stateObj?: HassEntity): string {
   if (deviceClass === "battery") {
     return "battery";
   }
-  if (deviceClass === "pressure" || unit.includes("pa") || unit.includes("inh2o")) {
-    return name.includes("filter") ? "filter_dp" : "auto";
+  if (isPressureMetric(deviceClass, unit)) {
+    const differential = name.includes("filter") || name.includes("static") ||
+      name.includes("differential") || /\bdp\b/.test(name);
+    return differential ? "filter_dp" : "auto";
   }
-  if (name.includes("filter") && name.includes("life")) {
+  if (!unit && name.includes("filter") && name.includes("life")) {
     return "filter_life";
   }
-  if (name.includes("filter") && name.includes("load")) {
+  if (!unit && name.includes("filter") && name.includes("load")) {
     return "filter_load";
   }
-  if (unit === "dbm" || unit === "lqi" || unit === "db") {
+  if (deviceClass !== "sound_pressure" && (unit === "dbm" || unit === "lqi" || unit === "db")) {
     return "signal_quality";
   }
 

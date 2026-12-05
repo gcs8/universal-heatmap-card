@@ -1,6 +1,13 @@
 #!/usr/bin/env node
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
+import {
+  inferPresetFromEntity,
+  isPressureMetric,
+  normalizeUnit,
+  presetScaleForEntity,
+  PRESETS,
+} from "../src/presets.ts";
 
 const defaults = {
   days: 14,
@@ -26,6 +33,8 @@ const groupOrder = [
   "percent_health",
   "percent_utilization",
   "filter_dp",
+  "filter_life",
+  "filter_load",
   "pressure",
   "signal_quality",
   "voltage",
@@ -102,6 +111,8 @@ const groupDefinitions = {
     bucket: { interval: "hour", value: "max" },
     scale: { preset: "filter_dp", ignore_zero: "auto" },
   },
+  filter_life: PRESETS.filter_life,
+  filter_load: PRESETS.filter_load,
   pressure: {
     label: "Pressure",
     range: { days: 14 },
@@ -182,130 +193,136 @@ const groupDefinitions = {
   },
 };
 
-const args = parseArgs(process.argv.slice(2));
-const configPath = args.config ?? defaults.config;
-const fileConfig = await readJsonConfig(configPath);
-const envPath = args.env ?? fileConfig.env ?? process.env.HA_FIXTURE_ENV;
-const outPath = args.out ?? fileConfig.out ?? defaults.out;
-const days = Number(args.days ?? fileConfig.days ?? defaults.days);
-const pinnedEntities = args.entities.length ? args.entities : (fileConfig.entities ?? []);
-const sampleConfig = normalizeSampleConfig(fileConfig.sample, args);
-const env = envPath ? await readEnvFile(envPath) : {};
-const haUrl = env.HA_URL ?? env.HOMEASSISTANT_URL ?? process.env.HA_URL ?? process.env.HOMEASSISTANT_URL;
-const token = env.HA_TOKEN ?? env.HOMEASSISTANT_TOKEN ?? process.env.HA_TOKEN ?? process.env.HOMEASSISTANT_TOKEN;
-
-if (!haUrl || !token) {
-  throw new Error("Missing HA_URL or HA_TOKEN. Provide --env, HA_FIXTURE_ENV, or environment variables.");
+if (import.meta.main) {
+  await main();
 }
 
-if (!sampleConfig.enabled && pinnedEntities.length === 0) {
-  throw new Error("No entities configured. Provide --entity, enable --sample, or use an ignored local sync config.");
-}
+export async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const configPath = args.config ?? defaults.config;
+  const fileConfig = await readJsonConfig(configPath);
+  const envPath = args.env ?? fileConfig.env ?? process.env.HA_FIXTURE_ENV;
+  const outPath = args.out ?? fileConfig.out ?? defaults.out;
+  const days = Number(args.days ?? fileConfig.days ?? defaults.days);
+  const pinnedEntities = args.entities.length ? args.entities : (fileConfig.entities ?? []);
+  const sampleConfig = normalizeSampleConfig(fileConfig.sample, args);
+  const env = envPath ? await readEnvFile(envPath) : {};
+  const haUrl = env.HA_URL ?? env.HOMEASSISTANT_URL ?? process.env.HA_URL ?? process.env.HOMEASSISTANT_URL;
+  const token = env.HA_TOKEN ?? env.HOMEASSISTANT_TOKEN ?? process.env.HA_TOKEN ?? process.env.HOMEASSISTANT_TOKEN;
 
-const generatedAt = new Date();
-const end = startOfNextLocalDay(generatedAt);
-const start = subtractLocalDays(end, days);
-const allStates = await fetchAllStates(haUrl, token);
-const allStatesById = new Map(allStates.map((state) => [state.entity_id, state]));
-const statistics = {};
-const views = [];
-const sampleGroups = [];
+  if (!haUrl || !token) {
+    throw new Error("Missing HA_URL or HA_TOKEN. Provide --env, HA_FIXTURE_ENV, or environment variables.");
+  }
 
-if (pinnedEntities.length > 0) {
-  assertEntitiesExist(allStatesById, pinnedEntities);
-  const pinnedDefinition = {
-    ...groupDefinitions.pinned,
-    range: { days },
-  };
-  Object.assign(
-    statistics,
-    await fetchStatistics(haUrl, token, {
-      start,
-      end,
-      entities: pinnedEntities,
-      period: pinnedDefinition.bucket.interval,
-      types: statisticTypes,
-    }),
-  );
-  views.push(buildView("pinned", pinnedDefinition, allStatesById, pinnedEntities));
-}
+  if (!sampleConfig.enabled && pinnedEntities.length === 0) {
+    throw new Error("No entities configured. Provide --entity, enable --sample, or use an ignored local sync config.");
+  }
 
-if (sampleConfig.enabled) {
-  const statisticIds = await fetchStatisticIds(haUrl, token);
-  const selected = await collectSampleGroups({
-    haUrl,
-    token,
-    end: generatedAt,
+  const generatedAt = new Date();
+  const end = startOfNextLocalDay(generatedAt);
+  const start = subtractLocalDays(end, days);
+  const allStates = await fetchAllStates(haUrl, token);
+  const allStatesById = new Map(allStates.map((state) => [state.entity_id, state]));
+  const statistics = {};
+  const views = [];
+  const sampleGroups = [];
+
+  if (pinnedEntities.length > 0) {
+    assertEntitiesExist(allStatesById, pinnedEntities);
+    const pinnedDefinition = {
+      ...groupDefinitions.pinned,
+      range: { days },
+    };
+    Object.assign(
+      statistics,
+      await fetchStatistics(haUrl, token, {
+        start,
+        end,
+        entities: pinnedEntities,
+        period: pinnedDefinition.bucket.interval,
+        types: statisticTypes,
+      }),
+    );
+    views.push(buildView("pinned", pinnedDefinition, allStatesById, pinnedEntities));
+  }
+
+  if (sampleConfig.enabled) {
+    const statisticIds = await fetchStatisticIds(haUrl, token);
+    const selected = await collectSampleGroups({
+      haUrl,
+      token,
+      end: generatedAt,
+      statesById: allStatesById,
+      statisticIds,
+      sampleConfig,
+      excludeEntities: new Set(pinnedEntities),
+    });
+
+    for (const group of selected) {
+      Object.assign(statistics, group.statistics);
+      views.push(buildView(group.id, group.definition, allStatesById, group.entities));
+      sampleGroups.push({
+        id: group.id,
+        label: group.definition.label,
+        candidates: group.candidate_count,
+        entities: group.entities,
+        bucket: group.definition.bucket,
+      });
+    }
+  }
+
+  const selectedEntities = unique(views.flatMap((view) => configEntities(view.config)));
+  if (selectedEntities.length === 0) {
+    throw new Error("No recorder-backed sample entities produced usable statistic rows.");
+  }
+  const states = buildStateMap(allStatesById, selectedEntities);
+  const config = views[0]?.config ?? buildConfig({
+    title: "Local HA Fixture",
     statesById: allStatesById,
-    statisticIds,
-    sampleConfig,
-    excludeEntities: new Set(pinnedEntities),
+    entities: selectedEntities,
+    definition: {
+      ...groupDefinitions.auto,
+      range: { days },
+    },
   });
 
-  for (const group of selected) {
-    Object.assign(statistics, group.statistics);
-    views.push(buildView(group.id, group.definition, allStatesById, group.entities));
-    sampleGroups.push({
-      id: group.id,
-      label: group.definition.label,
-      candidates: group.candidate_count,
-      entities: group.entities,
-      bucket: group.definition.bucket,
-    });
-  }
-}
+  const fixture = {
+    generated_at: generatedAt.toISOString(),
+    source: {
+      kind: sampleConfig.enabled
+        ? "home_assistant_recorder_metric_samples"
+        : "home_assistant_recorder_statistics",
+      period: "mixed",
+      days,
+      statistic_types: statisticTypes,
+      sample: sampleConfig.enabled
+        ? {
+            seed: sampleConfig.seed,
+            max_types: sampleConfig.max_types,
+            per_type: sampleConfig.per_type,
+            probe_per_type: sampleConfig.probe_per_type,
+            groups: sampleGroups,
+          }
+        : undefined,
+    },
+    note: "Local-only static Home Assistant fixture. Do not commit this file.",
+    config,
+    views,
+    states,
+    statistics: pickStatistics(statistics, selectedEntities),
+  };
 
-const selectedEntities = unique(views.flatMap((view) => configEntities(view.config)));
-if (selectedEntities.length === 0) {
-  throw new Error("No recorder-backed sample entities produced usable statistic rows.");
-}
-const states = buildStateMap(allStatesById, selectedEntities);
-const config = views[0]?.config ?? buildConfig({
-  title: "Local HA Fixture",
-  statesById: allStatesById,
-  entities: selectedEntities,
-  definition: {
-    ...groupDefinitions.auto,
-    range: { days },
-  },
-});
+  await mkdir(dirname(resolve(outPath)), { recursive: true });
+  await writeFile(outPath, `${JSON.stringify(fixture, null, 2)}\n`, "utf8");
 
-const fixture = {
-  generated_at: generatedAt.toISOString(),
-  source: {
-    kind: sampleConfig.enabled
-      ? "home_assistant_recorder_metric_samples"
-      : "home_assistant_recorder_statistics",
-    period: "mixed",
-    days,
-    statistic_types: statisticTypes,
-    sample: sampleConfig.enabled
-      ? {
-          seed: sampleConfig.seed,
-          max_types: sampleConfig.max_types,
-          per_type: sampleConfig.per_type,
-          probe_per_type: sampleConfig.probe_per_type,
-          groups: sampleGroups,
-        }
-      : undefined,
-  },
-  note: "Local-only static Home Assistant fixture. Do not commit this file.",
-  config,
-  views,
-  states,
-  statistics: pickStatistics(statistics, selectedEntities),
-};
-
-await mkdir(dirname(resolve(outPath)), { recursive: true });
-await writeFile(outPath, `${JSON.stringify(fixture, null, 2)}\n`, "utf8");
-
-const rows = Object.values(fixture.statistics).reduce((total, entityRows) => total + entityRows.length, 0);
-console.log(`Wrote ${outPath}`);
-console.log(`Entities: ${selectedEntities.length}; views: ${views.length}; statistic rows: ${rows}`);
-console.log(`Range: ${start.toISOString()} to ${end.toISOString()}`);
-if (sampleConfig.enabled) {
-  for (const group of sampleGroups) {
-    console.log(`- ${group.label}: ${group.entities.length} entities`);
+  const rows = Object.values(fixture.statistics).reduce((total, entityRows) => total + entityRows.length, 0);
+  console.log(`Wrote ${outPath}`);
+  console.log(`Entities: ${selectedEntities.length}; views: ${views.length}; statistic rows: ${rows}`);
+  console.log(`Range: ${start.toISOString()} to ${end.toISOString()}`);
+  if (sampleConfig.enabled) {
+    for (const group of sampleGroups) {
+      console.log(`- ${group.label}: ${group.entities.length} entities`);
+    }
   }
 }
 
@@ -659,52 +676,25 @@ function isSampleCandidate(state, statistic) {
   return Number.isFinite(value);
 }
 
-function classifyMetricGroup(state, statistic) {
-  const entityId = state.entity_id.toLowerCase();
+export function classifyMetricGroup(state, statistic) {
   const attrs = state.attributes ?? {};
-  const name = String(attrs.friendly_name ?? statistic.name ?? entityId).toLowerCase();
   const deviceClass = normalizeMetricToken(attrs.device_class ?? statistic.unit_class);
-  const unit = normalizeUnit(
-    attrs.unit_of_measurement ??
-      statistic.display_unit_of_measurement ??
-      statistic.statistics_unit_of_measurement,
-  );
-
-  if (deviceClass === "battery" || name.includes("battery")) {
-    return "battery";
+  const unit = attrs.unit_of_measurement ??
+    statistic.display_unit_of_measurement ??
+    statistic.statistics_unit_of_measurement;
+  const preset = inferPresetFromEntity({
+    ...state,
+    attributes: {
+      friendly_name: attrs.friendly_name ?? statistic.name,
+      device_class: deviceClass,
+      unit_of_measurement: unit,
+    },
+  });
+  if (preset !== "auto") {
+    return preset;
   }
-  if (deviceClass === "temperature" || unit === "\u00b0f" || unit === "\u00b0c") {
-    return "temperature";
-  }
-  if (deviceClass === "humidity") {
-    return "humidity";
-  }
-  if (deviceClass === "power" || unit === "w" || unit === "kw") {
-    return "power";
-  }
-  if (deviceClass === "energy" || unit === "wh" || unit === "kwh") {
-    return "energy_delta";
-  }
-  if (
-    deviceClass === "pressure" ||
-    deviceClass === "atmospheric_pressure" ||
-    unit.includes("pa") ||
-    unit.includes("inh2o") ||
-    unit.includes("inhg")
-  ) {
-    if (name.includes("filter") || name.includes("static") || name.includes("differential") || name.includes("dp")) {
-      return "filter_dp";
-    }
+  if (isPressureMetric(deviceClass, normalizeUnit(unit))) {
     return "pressure";
-  }
-  if (deviceClass === "signal_strength" || unit === "dbm" || unit === "lqi" || unit === "db") {
-    return "signal_quality";
-  }
-  if (unit === "%") {
-    if (name.includes("life") || name.includes("health")) {
-      return "percent_health";
-    }
-    return "percent_utilization";
   }
   if (deviceClass === "voltage") {
     return "voltage";
@@ -746,12 +736,6 @@ function normalizeMetricToken(value) {
     .trim()
     .toLowerCase()
     .replace(/\s+/g, "_");
-}
-
-function normalizeUnit(value) {
-  return String(value ?? "")
-    .trim()
-    .toLowerCase();
 }
 
 function getGroupDefinition(id) {
@@ -837,20 +821,19 @@ function buildConfig({ title, statesById, entities, definition }) {
   };
 }
 
-function buildEntityConfig(state, definition) {
+export function buildEntityConfig(state, definition) {
   const unit = String(state?.attributes?.unit_of_measurement ?? "").trim() || undefined;
   const scale = {
     ...definition.scale,
     unit: definition.scale.unit ?? unit,
   };
 
-  if (definition.scale.preset === "temperature" && unit?.toLowerCase() === "\u00b0c") {
-    scale.stops = [
-      { value: 13, color: "#315f9d", label: "Cool" },
-      { value: 20, color: "#58a4b0", label: "Comfort" },
-      { value: 24, color: "#f2c14e", label: "Warm" },
-      { value: 29, color: "#d94841", label: "Hot" },
-    ];
+  if (definition.scale.preset === "temperature") {
+    const temperature = presetScaleForEntity(PRESETS.temperature, state);
+    scale.stops = temperature.stops;
+    if (temperature.unit === "K") {
+      scale.unit = "K";
+    }
   }
 
   return {
