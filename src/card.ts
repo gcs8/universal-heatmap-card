@@ -6,8 +6,9 @@ import { heatmapRequestQueueState, scheduleHeatmapRequest } from "./data/request
 import { debugLog, debugNow, isDebugEnabled, roundMs } from "./debug";
 import {
   buildEditorFormConfig,
-  editorEntityIds,
-  mergeEditorEntities,
+  editorEntityEntries,
+  editorFormData,
+  mergeEditorForm,
   updateEditorEntityName,
 } from "./editor-form";
 import {
@@ -212,12 +213,9 @@ export class UniversalHeatmapCard extends LitElement {
     };
   }
 
+  // The custom editor owns alias inputs and preserves YAML options on form changes.
   static getConfigElement(): HTMLElement {
     return document.createElement(EDITOR_TAG);
-  }
-
-  static getConfigForm(): Record<string, unknown> {
-    return buildEditorFormConfig();
   }
 
   protected override updated(changed: PropertyValues): void {
@@ -1690,7 +1688,7 @@ class UniversalHeatmapCardEditor extends LitElement {
     return html`
       <ha-form
         .hass=${this.hass}
-        .data=${this._editorData()}
+        .data=${editorFormData(this._config)}
         .schema=${this._form.schema}
         .computeLabel=${this._form.computeLabel}
         .computeHelper=${this._form.computeHelper}
@@ -1700,37 +1698,10 @@ class UniversalHeatmapCardEditor extends LitElement {
     `;
   }
 
-  private _editorData(): Record<string, unknown> {
-    const { entity: _entity, ...config } = this._config ?? {};
-    return {
-      ...config,
-      entities: editorEntityIds(this._config ?? {}),
-    };
-  }
-
   private _handleValueChanged(event: CustomEvent<{ value?: Record<string, unknown> }>): void {
-    if (!this._config) {
-      return;
+    if (this._config && event.detail.value) {
+      this._applyConfig(mergeEditorForm(this._config, event.detail.value, this._form));
     }
-
-    const value = event.detail.value ?? {};
-    const selectedEntities = this._selectedEntities(value.entities);
-    const nextConfig: HeatmapCardConfig = {
-      ...this._config,
-      ...value,
-      entities: mergeEditorEntities(this._config, selectedEntities),
-    };
-    this._applyConfig(nextConfig);
-  }
-
-  private _selectedEntities(value: unknown): string[] {
-    if (Array.isArray(value)) {
-      return value.filter((entity): entity is string => typeof entity === "string" && entity.length > 0);
-    }
-    if (typeof value === "string" && value.length > 0) {
-      return [value];
-    }
-    return editorEntityIds(this._config ?? {});
   }
 
   private _renderEntityNameEditor() {
@@ -1738,7 +1709,7 @@ class UniversalHeatmapCardEditor extends LitElement {
       return nothing;
     }
 
-    const entries = mergeEditorEntities(this._config, editorEntityIds(this._config));
+    const entries = editorEntityEntries(this._config);
     if (entries.length === 0) {
       return nothing;
     }
@@ -1749,7 +1720,7 @@ class UniversalHeatmapCardEditor extends LitElement {
         <div class="editor-helper">
           Optional tab/card labels. Leave blank to use Home Assistant's entity name.
         </div>
-        ${entries.map((entry) => {
+        ${entries.map((entry, index) => {
           const entity = typeof entry === "string" ? entry : entry.entity;
           const alias = typeof entry === "string" ? "" : entry.name ?? "";
           return html`
@@ -1761,7 +1732,7 @@ class UniversalHeatmapCardEditor extends LitElement {
               <input
                 .value=${alias}
                 placeholder="Use Home Assistant name"
-                @input=${(event: Event) => this._handleEntityNameInput(entity, event)}
+                @input=${(event: Event) => this._handleEntityNameInput(index, event)}
               />
             </label>
           `;
@@ -1770,13 +1741,13 @@ class UniversalHeatmapCardEditor extends LitElement {
     `;
   }
 
-  private _handleEntityNameInput(entityId: string, event: Event): void {
+  private _handleEntityNameInput(index: number, event: Event): void {
     if (!this._config) {
       return;
     }
 
     const input = event.target as HTMLInputElement;
-    this._applyConfig(updateEditorEntityName(this._config, entityId, input.value));
+    this._applyConfig(updateEditorEntityName(this._config, index, input.value));
   }
 
   private _defaultEntityName(entityId: string): string {

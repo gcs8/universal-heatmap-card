@@ -76,7 +76,7 @@ export function normalizeConfig(
     (entities.length > 8 ? "dropdown" : "tabs");
 
   return {
-    title: config.title,
+    title: typeof config.title === "string" && config.title.trim() ? config.title : undefined,
     debug: option("debug", config.debug, BOOLEANS) ?? false,
     entities,
     range,

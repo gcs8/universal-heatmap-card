@@ -8,6 +8,8 @@ import {
   presetScaleForEntity,
   PRESETS,
 } from "../src/presets.ts";
+import { pathToFileURL } from "node:url";
+import { parseEnv } from "node:util";
 
 const defaults = {
   days: 14,
@@ -193,17 +195,17 @@ const groupDefinitions = {
   },
 };
 
-if (import.meta.main) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   await main();
 }
 
 export async function main() {
   const args = parseArgs(process.argv.slice(2));
   const configPath = args.config ?? defaults.config;
-  const fileConfig = await readJsonConfig(configPath);
+  const fileConfig = await readJsonConfig(configPath, { optional: args.config === undefined });
   const envPath = args.env ?? fileConfig.env ?? process.env.HA_FIXTURE_ENV;
   const outPath = args.out ?? fileConfig.out ?? defaults.out;
-  const days = Number(args.days ?? fileConfig.days ?? defaults.days);
+  const days = args.days ?? parseDays(fileConfig.days ?? defaults.days);
   const pinnedEntities = args.entities.length ? args.entities : (fileConfig.entities ?? []);
   const sampleConfig = normalizeSampleConfig(fileConfig.sample, args);
   const env = envPath ? await readEnvFile(envPath) : {};
@@ -326,84 +328,55 @@ export async function main() {
   }
 }
 
-function parseArgs(rawArgs) {
-  const parsed = {
-    entities: [],
-    metric_types: [],
-  };
+export function parseArgs(rawArgs) {
+  const parsed = { entities: [], metric_types: [] };
+  const valueOptions = new Map([
+    ["--entity", "entities"], ["--metric-type", "metric_types"],
+    ["--env", "env"], ["--config", "config"], ["--out", "out"], ["--days", "days"],
+    ["--sample-per-type", "sample_per_type"], ["--sample-max-types", "sample_max_types"],
+    ["--sample-seed", "sample_seed"],
+  ]);
 
   for (let index = 0; index < rawArgs.length; index += 1) {
     const arg = rawArgs[index];
-    if (arg === "--entity") {
-      const value = rawArgs[index + 1];
-      if (!value) {
-        throw new Error("--entity requires a value");
-      }
-      parsed.entities.push(value);
-      index += 1;
-    } else if (arg?.startsWith("--entity=")) {
-      parsed.entities.push(arg.slice("--entity=".length));
-    } else if (arg === "--env") {
-      parsed.env = requireValue(rawArgs, index, "--env");
-      index += 1;
-    } else if (arg?.startsWith("--env=")) {
-      parsed.env = arg.slice("--env=".length);
-    } else if (arg === "--config") {
-      parsed.config = requireValue(rawArgs, index, "--config");
-      index += 1;
-    } else if (arg?.startsWith("--config=")) {
-      parsed.config = arg.slice("--config=".length);
-    } else if (arg === "--out") {
-      parsed.out = requireValue(rawArgs, index, "--out");
-      index += 1;
-    } else if (arg?.startsWith("--out=")) {
-      parsed.out = arg.slice("--out=".length);
-    } else if (arg === "--days") {
-      parsed.days = requireValue(rawArgs, index, "--days");
-      index += 1;
-    } else if (arg?.startsWith("--days=")) {
-      parsed.days = arg.slice("--days=".length);
-    } else if (arg === "--sample") {
-      parsed.sample = true;
-    } else if (arg === "--no-sample") {
-      parsed.sample = false;
-    } else if (arg === "--sample-per-type") {
-      parsed.sample_per_type = requireValue(rawArgs, index, "--sample-per-type");
-      index += 1;
-    } else if (arg?.startsWith("--sample-per-type=")) {
-      parsed.sample_per_type = arg.slice("--sample-per-type=".length);
-    } else if (arg === "--sample-max-types") {
-      parsed.sample_max_types = requireValue(rawArgs, index, "--sample-max-types");
-      index += 1;
-    } else if (arg?.startsWith("--sample-max-types=")) {
-      parsed.sample_max_types = arg.slice("--sample-max-types=".length);
-    } else if (arg === "--sample-seed") {
-      parsed.sample_seed = requireValue(rawArgs, index, "--sample-seed");
-      index += 1;
-    } else if (arg?.startsWith("--sample-seed=")) {
-      parsed.sample_seed = arg.slice("--sample-seed=".length);
-    } else if (arg === "--metric-type") {
-      parsed.metric_types.push(requireValue(rawArgs, index, "--metric-type"));
-      index += 1;
-    } else if (arg?.startsWith("--metric-type=")) {
-      parsed.metric_types.push(arg.slice("--metric-type=".length));
-    } else if (arg === "--help" || arg === "-h") {
+    if (arg === "--sample" || arg === "--no-sample") {
+      parsed.sample = arg === "--sample";
+      continue;
+    }
+    if (arg === "--help" || arg === "-h") {
       printHelp();
       process.exit(0);
+    }
+
+    const separator = arg.indexOf("=");
+    const name = separator === -1 ? arg : arg.slice(0, separator);
+    const key = valueOptions.get(name);
+    if (!key) throw new Error(`Unknown argument: ${arg}`);
+
+    const value = requireValue(separator === -1 ? rawArgs[++index] : arg.slice(separator + 1), name);
+    if (key === "entities" || key === "metric_types") {
+      parsed[key].push(value);
     } else {
-      throw new Error(`Unknown argument: ${arg}`);
+      parsed[key] = key === "days" ? parseDays(value) : value;
     }
   }
-
   return parsed;
 }
 
-function requireValue(args, index, name) {
-  const value = args[index + 1];
-  if (!value) {
+function requireValue(value, name) {
+  if (!value?.trim() || value.trimStart().startsWith("-")) {
     throw new Error(`${name} requires a value`);
   }
   return value;
+}
+
+function parseDays(value) {
+  const days = toPositiveInteger(value);
+  const numeric = typeof value === "number" || typeof value === "string";
+  if (!numeric || !Number.isSafeInteger(days) || days !== Number(value)) {
+    throw new Error("days must be a positive integer");
+  }
+  return days;
 }
 
 function printHelp() {
@@ -477,32 +450,26 @@ function toPositiveInteger(value, fallback) {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
 }
 
-async function readJsonConfig(path) {
+export async function readJsonConfig(path, { optional = false } = {}) {
   try {
-    return JSON.parse(await readFile(path, "utf8"));
-  } catch (error) {
-    if (error?.code === "ENOENT") {
-      return {};
+    const config = JSON.parse(await readFile(path, "utf8"));
+    if (!config || typeof config !== "object" || Array.isArray(config)) {
+      throw new Error("Fixture config must be a JSON object");
     }
+    return config;
+  } catch (error) {
+    if (optional && error?.code === "ENOENT") return {};
     throw error;
   }
 }
 
-async function readEnvFile(path) {
-  const text = await readFile(path, "utf8");
-  const env = {};
-  for (const line of text.split(/\r?\n/)) {
-    const match = line.match(/^\s*([^#][^=]+)=(.*)$/);
-    if (!match) {
-      continue;
-    }
-    env[match[1].trim()] = match[2].trim().replace(/^"|"$/g, "");
-  }
-  return env;
+export async function readEnvFile(path) {
+  return parseEnv(await readFile(path, "utf8"));
 }
 
-async function fetchAllStates(haUrl, token) {
-  const response = await fetch(`${stripTrailingSlash(haUrl)}/api/states`, {
+export async function fetchAllStates(haUrl, token) {
+  const response = await fetch(new URL("/api/states", haUrl), {
+    signal: AbortSignal.timeout(30_000),
     headers: {
       Authorization: `Bearer ${token}`,
     },
@@ -534,17 +501,14 @@ async function fetchStatistics(haUrl, token, request) {
   );
 }
 
-async function callWebSocket(haUrl, token, message) {
-  const wsUrl = toWebSocketUrl(haUrl);
-  const ws = new WebSocket(`${wsUrl}/api/websocket`);
-  let nextId = 1;
-
+export async function callWebSocket(haUrl, token, message) {
+  const ws = new WebSocket(toWebSocketUrl(haUrl));
+  const id = 1;
   try {
     await waitForMessage(ws, (incoming) => incoming.type === "auth_required");
     ws.send(JSON.stringify({ type: "auth", access_token: token }));
     await waitForMessage(ws, (incoming) => incoming.type === "auth_ok");
 
-    const id = nextId++;
     ws.send(JSON.stringify({ id, ...message }));
 
     const response = await waitForMessage(ws, (incoming) => incoming.id === id);
@@ -565,27 +529,40 @@ function waitForMessage(ws, predicate) {
       rejectPromise(new Error("Timed out waiting for Home Assistant WebSocket response"));
     }, 30_000);
 
+    const fail = (reason) => {
+      cleanup();
+      rejectPromise(new Error(reason));
+    };
     const onMessage = (event) => {
-      const message = JSON.parse(String(event.data));
-      if (!predicate(message)) {
+      let message;
+      try {
+        message = JSON.parse(String(event.data));
+      } catch {
+        fail("Invalid Home Assistant WebSocket message");
         return;
       }
-      cleanup();
-      resolvePromise(message);
+      if (!message || typeof message !== "object" || Array.isArray(message)) {
+        fail("Invalid Home Assistant WebSocket message");
+      } else if (message.type === "auth_invalid") {
+        fail("Home Assistant WebSocket authentication failed");
+      } else if (predicate(message)) {
+        cleanup();
+        resolvePromise(message);
+      }
     };
-    const onError = () => {
-      cleanup();
-      rejectPromise(new Error("Home Assistant WebSocket error"));
-    };
+    const onError = () => fail("Home Assistant WebSocket error");
+    const onClose = () => fail("Home Assistant WebSocket closed before receiving a response");
 
     function cleanup() {
       clearTimeout(timeout);
       ws.removeEventListener("message", onMessage);
       ws.removeEventListener("error", onError);
+      ws.removeEventListener("close", onClose);
     }
 
     ws.addEventListener("message", onMessage);
     ws.addEventListener("error", onError);
+    ws.addEventListener("close", onClose);
   });
 }
 
@@ -931,8 +908,11 @@ function stripTrailingSlash(value) {
   return value.replace(/\/+$/, "");
 }
 
-function toWebSocketUrl(haUrl) {
-  const parsed = new URL(stripTrailingSlash(haUrl));
+export function toWebSocketUrl(haUrl) {
+  const parsed = new URL("/api/websocket", haUrl);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("Home Assistant URL must use http: or https:");
+  }
   parsed.protocol = parsed.protocol === "https:" ? "wss:" : "ws:";
-  return stripTrailingSlash(parsed.toString());
+  return parsed;
 }

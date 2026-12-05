@@ -1,8 +1,25 @@
 import { HISTORY_BUCKET_VALUES } from "./data/buckets";
+import { PRESETS } from "./presets";
 import { BUCKET_INTERVALS, type HeatmapCardConfig, type HeatmapEntityConfig } from "./types";
 
+interface EditorSelector extends Record<string, unknown> {
+  name: string;
+  selector: Record<string, unknown>;
+  required?: boolean;
+  schema?: undefined;
+}
+
+interface EditorSection {
+  type: "expandable";
+  title: string;
+  name: "range" | "bucket" | "scale" | "data" | "tiles";
+  schema: EditorSelector[];
+}
+
+type EditorField = EditorSelector | EditorSection;
+
 export interface EditorFormConfig extends Record<string, unknown> {
-  schema: Array<Record<string, unknown>>;
+  schema: EditorField[];
   computeLabel: (schema: { name?: string }) => string | undefined;
   computeHelper: (schema: { name?: string }) => string | undefined;
 }
@@ -12,20 +29,10 @@ export function buildEditorFormConfig(): EditorFormConfig {
     { value: "day", label: "Fixed days, 00:00-23:59" },
     { value: "rolling", label: "Rolling window" },
   ];
-  const scalePresets = [
-    "auto",
-    "temperature",
-    "power",
-    "energy_delta",
-    "humidity",
-    "percent_health",
-    "percent_utilization",
-    "filter_dp",
-    "filter_life",
-    "filter_load",
-    "battery",
-    "signal_quality",
-  ];
+  const supportedBucketValues = new Set<string>(HISTORY_BUCKET_VALUES);
+  const scalePresets = Object.values(PRESETS)
+    .filter((preset) => supportedBucketValues.has(preset.bucket.value))
+    .map((preset) => preset.id);
 
   return {
     schema: [
@@ -148,6 +155,7 @@ export function buildEditorFormConfig(): EditorFormConfig {
         refresh_interval: "Minimum seconds between recorder refreshes during Home Assistant updates. Set to 0 to cache until the card config changes.",
         defer_until_visible: "Keeps off-screen cards from asking recorder for history until they scroll near the viewport.",
         max_concurrent_requests: "Shared browser-side limit for recorder/history requests from this card type. Default is 2.",
+        max_cells: "Maximum number of heatmap cells to load for the selected range.",
         sensitivity: "Higher values exaggerate close differences; lower values soften peaky data.",
         outlier_clip: "Percentile trim for auto-range scaling. Leave empty for full observed range.",
       };
@@ -163,45 +171,90 @@ export function editorEntityIds(config: HeatmapCardConfig): string[] {
 }
 
 export function editorEntityEntries(config: HeatmapCardConfig): Array<string | HeatmapEntityConfig> {
-  const source = config.entities?.length
-    ? config.entities
-    : config.entity
-      ? [config.entity]
-      : [];
+  if (config.entities?.length) return config.entities;
+  return config.entity ? [config.entity] : [];
+}
 
-  return source.map((entry) => (typeof entry === "string" ? entry : { ...entry }));
+export function editorFormData(config: HeatmapCardConfig): Record<string, unknown> {
+  const { entity: _entity, ...data } = config;
+  if (Array.isArray(data.scale?.outlier_clip)) {
+    data.scale = { ...data.scale };
+    delete data.scale.outlier_clip;
+  }
+  return { ...data, entities: editorEntityIds(config) };
+}
+
+export function mergeEditorForm(
+  config: HeatmapCardConfig,
+  value: Record<string, unknown>,
+  form: EditorFormConfig,
+): HeatmapCardConfig {
+  const { entity: _entity, title: _title, debug: _debug, ...rest } = config;
+  const selection = value.entities;
+  let ids = editorEntityIds(config);
+  if (Array.isArray(selection)) {
+    ids = selection.filter((id): id is string => typeof id === "string" && id.length > 0);
+  } else if (typeof selection === "string" && selection) {
+    ids = [selection];
+  }
+  const next: HeatmapCardConfig = { ...rest, entities: mergeEditorEntities(config, ids) };
+  if (typeof value.title === "string" && value.title.trim()) next.title = value.title;
+  if (typeof value.debug === "boolean") next.debug = value.debug;
+
+  // ha-form emits a full snapshot. Missing selectors were cleared, while
+  // keys outside the schema belong to YAML, even inside an empty section.
+  for (const field of form.schema) {
+    if (!field.schema) continue;
+    const key = field.name;
+    const section: Record<string, unknown> = { ...config[key] };
+    const inputs = value[key] as Record<string, unknown> | undefined;
+    for (const { name } of field.schema) {
+      const input = inputs?.[name];
+      if (name === "outlier_clip" && Array.isArray(section[name]) && typeof input !== "number") {
+        continue;
+      }
+      if (input == null) {
+        delete section[name];
+      } else {
+        section[name] = input;
+      }
+    }
+    if (Object.keys(section).length) {
+      next[key] = section;
+    } else {
+      delete next[key];
+    }
+  }
+  return next;
 }
 
 export function mergeEditorEntities(
   config: HeatmapCardConfig,
   selectedEntities: string[],
 ): Array<string | HeatmapEntityConfig> {
-  const existing = new Map<string, string | HeatmapEntityConfig>();
-
+  const existing = new Map<string, Array<string | HeatmapEntityConfig>>();
   for (const entry of editorEntityEntries(config)) {
     const entity = typeof entry === "string" ? entry : entry.entity;
-    if (entity) {
-      existing.set(entity, typeof entry === "string" ? entry : { ...entry });
-    }
+    const occurrences = existing.get(entity) ?? [];
+    occurrences.push(entry);
+    existing.set(entity, occurrences);
   }
-
-  return selectedEntities.map((entity) => existing.get(entity) ?? entity);
+  return selectedEntities.map((id) => structuredClone(existing.get(id)?.shift() ?? id));
 }
 
 export function updateEditorEntityName(
   config: HeatmapCardConfig,
-  entityId: string,
+  entityIndex: number,
   name: string,
 ): HeatmapCardConfig {
-  const selectedEntities = editorEntityIds(config);
   const alias = name.trim();
-  const entities = mergeEditorEntities(config, selectedEntities).map((entry) => {
-    const entity = typeof entry === "string" ? entry : entry.entity;
-    if (entity !== entityId) {
+  const entities = structuredClone(editorEntityEntries(config)).map((entry, index) => {
+    if (index !== entityIndex) {
       return entry;
     }
 
-    const next: HeatmapEntityConfig = typeof entry === "string" ? { entity } : { ...entry };
+    const entity = typeof entry === "string" ? entry : entry.entity;
+    const next: HeatmapEntityConfig = typeof entry === "string" ? { entity } : entry;
     if (alias) {
       next.name = alias;
     } else {
