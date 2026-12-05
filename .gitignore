@@ -9,5 +9,8 @@ coverage/
 *.log
 *.err
 *.tsbuildinfo
+.env
+.env.*
+*.env
 demo/fixtures/local-*.json
 demo/fixtures/local-sync-config.json

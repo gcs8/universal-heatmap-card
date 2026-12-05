@@ -9,11 +9,11 @@
   "scripts": {
     "build": "tsc --noEmit && vite build",
     "ci:guard": "node scripts/ci-resource-guard.mjs",
-    "dev": "vite --host 0.0.0.0",
+    "dev": "vite --host 127.0.0.1",
     "docs:demo-svg": "node scripts/generate-demo-svg.mjs --write",
     "perf": "node scripts/perf-harness.mjs",
     "perf:stress": "node scripts/perf-harness.mjs --stress",
-    "preview": "vite preview --host 0.0.0.0",
+    "preview": "vite preview --host 127.0.0.1",
     "sync:ha-fixture": "node scripts/sync-ha-fixture.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -32,7 +32,7 @@
   "devDependencies": {
     "@types/node": "22.20.3",
     "typescript": "7.0.2",
-    "vite": "8.3.0",
-    "vitest": "4.1.11"
+    "vite": "8.3.8",
+    "vitest": "4.1.12"
   }
 }

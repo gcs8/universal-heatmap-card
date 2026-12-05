@@ -1,4 +1,4 @@
-//#region node_modules/@lit/reactive-element/css-tag.js
+// node_modules/@lit/reactive-element/css-tag.js
 /**
 * @license
 * Copyright 2019 Google LLC
@@ -262,8 +262,7 @@ var v = class extends HTMLElement {
 	firstUpdated(e) {}
 };
 v.elementStyles = [], v.shadowRootOptions = { mode: "open" }, v[_("elementProperties")] = /* @__PURE__ */ new Map(), v[_("finalized")] = /* @__PURE__ */ new Map(), te?.({ ReactiveElement: v }), (h.reactiveElementVersions ??= []).push("2.1.2");
-//#endregion
-//#region node_modules/lit-html/lit-html.js
+// node_modules/lit-html/lit-html.js
 /**
 * @license
 * Copyright 2017 Google LLC
@@ -528,8 +527,7 @@ var ke = (e, t, n) => {
 N._$litElement$ = !0, N.finalized = !0, Ae.litElementHydrateSupport?.({ LitElement: N });
 var je = Ae.litElementPolyfillSupport;
 je?.({ LitElement: N }), (Ae.litElementVersions ??= []).push("4.2.2");
-//#endregion
-//#region src/presets.ts
+// src/presets.ts
 var Me = [
 	{
 		value: 55,
@@ -840,11 +838,6 @@ var Me = [
 function Pe(e) {
 	return !e || e === "auto" ? L.auto : L[e] ?? L.auto;
 }
-/**
-* Returns the preset's scale adjusted for the entity it will color. Presets
-* with absolute stops are unit-bound; the temperature preset carries
-* Fahrenheit bands and swaps to the Celsius set when the entity reports °C.
-*/
 function Fe(e, t) {
 	return e.id !== "temperature" || String(t?.attributes.unit_of_measurement ?? "").trim().toLowerCase() !== "°c" ? e.scale : {
 		...e.scale,
@@ -856,8 +849,7 @@ function Ie(e) {
 	let t = e.entity_id, n = t.split(".")[0] ?? "", r = String(e.attributes.device_class ?? "").toLowerCase(), i = String(e.attributes.unit_of_measurement ?? "").toLowerCase(), a = String(e.attributes.friendly_name ?? t).toLowerCase();
 	return n === "binary_sensor" ? "binary_runtime" : r === "temperature" || i === "°f" || i === "°c" ? "temperature" : r === "humidity" || i === "%" ? r === "battery" || !r && a.includes("battery") ? "battery" : a.includes("life") || a.includes("health") ? "percent_health" : a.includes("load") || a.includes("utilization") ? "percent_utilization" : "humidity" : r === "power" || i === "w" || i === "kw" ? "power" : r === "energy" || i === "wh" || i === "kwh" ? "energy_delta" : r === "battery" ? "battery" : r === "pressure" || i.includes("pa") || i.includes("inh2o") ? a.includes("filter") ? "filter_dp" : "auto" : a.includes("filter") && a.includes("life") ? "filter_life" : a.includes("filter") && a.includes("load") ? "filter_load" : i === "dbm" || i === "lqi" || i === "db" ? "signal_quality" : "auto";
 }
-//#endregion
-//#region src/data/request-queue.ts
+// src/data/request-queue.ts
 var Le = 2, Re = 8, R = 0, z = [];
 function ze(e, t = {}) {
 	let n = {
@@ -892,8 +884,7 @@ function V(e) {
 		maxConcurrent: e
 	};
 }
-//#endregion
-//#region src/config.ts
+// src/config.ts
 var He = 5e3, Ue = 24, We = 300, Ge = /^(\d{4})-(\d{2})-(\d{2})$/;
 function H(e, t, n = 0) {
 	let r = Je(e, t);
@@ -1018,8 +1009,7 @@ function et(e, t = /* @__PURE__ */ new Date()) {
 		default: return Math.ceil(r / 24);
 	}
 }
-//#endregion
-//#region src/cell-values.ts
+// src/cell-values.ts
 function tt(e) {
 	return e < 9 ? 0 : e < 14 ? Math.max(6, Math.min(8, Math.floor(e * .72))) : Math.max(9, Math.min(13, Math.floor(e * .48)));
 }
@@ -1028,8 +1018,7 @@ function nt(e, t) {
 	let n = e < 1 ? 2 : +(e < 20);
 	return t < 18 ? Math.min(n, 0) : n;
 }
-//#endregion
-//#region src/data/buckets.ts
+// src/data/buckets.ts
 var rt = 36e5;
 function it(e) {
 	return e;
@@ -1170,8 +1159,7 @@ function pt(e, t) {
 	}
 	return -1;
 }
-//#endregion
-//#region src/data/provider.ts
+// src/data/provider.ts
 async function mt(e, t, n) {
 	let r = Date.now(), i = new Date(r), a = et(t, i), o = U(t.range, i), s = ct(o, t.bucket.interval);
 	if (a > t.data.max_cells) return {
@@ -1251,8 +1239,7 @@ async function gt(e, t, n, r, i, a, o = !1) {
 function _t(e, t) {
 	return e instanceof Error && e.message ? e.message : t;
 }
-//#endregion
-//#region src/debug.ts
+// src/debug.ts
 var vt = "universal-heatmap-card:debug";
 function yt(e) {
 	if (e?.debug === !0) return !0;
@@ -1271,16 +1258,9 @@ function q(e) {
 	return Math.round(e * 10) / 10;
 }
 function J(e, t, n) {
-	if (e) {
-		if (n) {
-			console.debug(`[Universal Heatmap Card] ${t}`, n);
-			return;
-		}
-		console.debug(`[Universal Heatmap Card] ${t}`);
-	}
+	e && (n ? console.debug(`[Universal Heatmap Card] ${t}`, n) : console.debug(`[Universal Heatmap Card] ${t}`));
 }
-//#endregion
-//#region src/editor-form.ts
+// src/editor-form.ts
 function bt() {
 	return {
 		schema: [
@@ -1549,24 +1529,6 @@ function Ct(e, t, n) {
 	return delete o.entity, o;
 }
 var wt = 12, Tt = 560, Et = 3, Dt = 2, Ot = 22, kt = 28, At = 58, jt = 120, Mt = 18, Nt = 864e5, Pt = 36e5, Ft = 5e4;
-/**
-* Maps buckets onto the render grid.
-*
-* Hourly grids use a fixed 24-column wall-clock layout: buckets are grouped by
-* local calendar day (one row per day) and placed in the column of their local
-* hour. That keeps 23-hour and 25-hour DST days intact - the nonexistent
-* spring-forward hour simply leaves its column blank, and the two fall-back
-* 01:00 hours stay separate logical cells sharing (splitting) one column.
-*
-* Daily grids use a fixed 7-column weekday layout (Monday first): each bucket
-* sits in the column of its local weekday, and a new row starts whenever the
-* week wraps, so a range starting mid-week leaves the leading columns of the
-* first row blank. Monthly grids use a fixed 12-column calendar-month layout
-* with one row per local calendar year.
-*
-* Every other interval ("5minute", "week") keeps the sequential row-major
-* placement.
-*/
 function It(e, t, n = Z(t, Math.max(1, e.length))) {
 	let r = Math.max(1, Math.floor(n)), i = [];
 	if (t === "day" || t === "month") {
@@ -1619,7 +1581,6 @@ function It(e, t, n = Z(t, Math.max(1, e.length))) {
 		cells: i
 	};
 }
-/** Formats a date's local UTC offset, used to disambiguate repeated DST hours. */
 function Lt(e) {
 	let t = -e.getTimezoneOffset(), n = t < 0 ? "-" : "+", r = Math.abs(t);
 	return `UTC${n}${String(Math.floor(r / 60)).padStart(2, "0")}:${String(r % 60).padStart(2, "0")}`;
@@ -1654,11 +1615,9 @@ function Wt(e, t = Tt, n = /* @__PURE__ */ new Date()) {
 	});
 	return (e.axes.show && e.axes.x_labels ? Mt : 0) + a * o + Math.max(0, a - 1) * s;
 }
-/** One logical pixel per column even below the densest grid's supported width. */
 function Gt(e) {
 	return Math.max(48, Math.floor(e));
 }
-/** Share the width fit between the renderer and height estimates. */
 function Kt(e) {
 	let { cols: t, interval: n } = e, r = Gt(e.width), i = Math.floor(Math.max(0, r - e.labelWidth) / t), a = Math.min($t(n), Math.floor(i / 3), Math.floor(Math.max(0, r - t) / Math.max(1, t - 1))), o = Math.max(0, t - 1) * a, s = Math.min(e.labelWidth, Math.max(0, r - t - o)), c = e.reserveValues ? kt : Ot;
 	return {
@@ -1677,18 +1636,10 @@ function qt(e, t) {
 		default: return Math.ceil(n / r);
 	}
 }
-/**
-* Counts the Monday-anchored local weeks touched by the day buckets of a range,
-* i.e. the rows placeBucketsOnGrid renders for a daily grid.
-*/
 function Jt(e) {
 	let t = X(e.start), n = X(/* @__PURE__ */ new Date(e.end.getTime() - 1)), r = Zt(t), i = Zt(n);
 	return Math.max(1, Math.floor((i - r) / (7 * Nt)) + 1);
 }
-/**
-* Counts the local calendar years touched by the month buckets of a range,
-* i.e. the rows placeBucketsOnGrid renders for a monthly grid.
-*/
 function Yt(e) {
 	let t = e.start.getFullYear(), n = (/* @__PURE__ */ new Date(e.end.getTime() - 1)).getFullYear();
 	return Math.max(1, n - t + 1);
@@ -1713,7 +1664,6 @@ function X(e) {
 	let t = /* @__PURE__ */ new Date(0);
 	return t.setUTCFullYear(e.getFullYear(), e.getMonth(), e.getDate()), t.setUTCHours(0, 0, 0, 0), t.getTime();
 }
-/** Returns the Monday that starts the week of a localCalendarDayTimestamp value. */
 function Zt(e) {
 	return e - (new Date(e).getUTCDay() + 6) % 7 * Nt;
 }
@@ -1739,8 +1689,7 @@ function Z(e, t) {
 function tn(e, t, n) {
 	return Math.max(t, Math.min(n, e));
 }
-//#endregion
-//#region src/scale.ts
+// src/scale.ts
 var nn = [
 	{
 		value: 0,
@@ -1888,8 +1837,7 @@ function gn(e) {
 function $(e, t, n) {
 	return e < t ? t : e > n ? n : e;
 }
-//#endregion
-//#region src/time-labels.ts
+// src/time-labels.ts
 function _n(e, t, n) {
 	return new Intl.DateTimeFormat(n, {
 		month: "short",
@@ -1952,7 +1900,6 @@ function bn() {
 		align: n === 0 ? "left" : n === e.length - 1 ? "right" : "center"
 	}));
 }
-/** Short weekday names for a Monday-first week, in the given locale. */
 function xn(e) {
 	let t = new Intl.DateTimeFormat(e, { weekday: "short" });
 	return Array.from({ length: 7 }, (e, n) => ({
@@ -1961,7 +1908,6 @@ function xn(e) {
 		align: "center"
 	}));
 }
-/** Short month names at the monthly grid's tick columns, in the given locale. */
 function Sn(e) {
 	let t = new Intl.DateTimeFormat(e, {
 		month: "short",
@@ -1984,8 +1930,7 @@ function Cn(e) {
 	let t = Math.floor(e / 60), n = e % 60;
 	return `+${t}h${n === 0 ? "" : `${n}m`}`;
 }
-//#endregion
-//#region src/types.ts
+// src/types.ts
 var wn = "universal-heatmap-card", Tn = "Universal Heatmap Card", En = "0.1.5", Dn = `${wn}-editor`, On = class extends Error {
 	constructor() {
 		super("Stale heatmap load skipped.");
@@ -2320,23 +2265,17 @@ var wn = "universal-heatmap-card", Tn = "Universal Heatmap Card", En = "0.1.5", 
 					this._inFlightKey && this._inFlightKey !== t && (this._loadSeq += 1, this._inFlightKey = void 0, this._loading = !1), this._displayedSeriesKey !== t && (this._clearDisplayedSeries(), this._error = void 0, this._warning = void 0);
 				}
 				this._deferredLoadPending = !0, J(this._debug, "load deferred until visible", { queue: Be(this._normalized.data.max_concurrent_requests) });
-				return;
-			}
-			this._deferredLoadPending = !1, this._loadActiveSeries();
+			} else this._deferredLoadPending = !1, this._loadActiveSeries();
 		}
 	}
 	_shouldDeferLoad() {
 		return !this._normalized?.data.defer_until_visible || globalThis.IntersectionObserver === void 0 ? !1 : !this._visibleForLoad;
 	}
 	_setupVisibilityObserver() {
-		if (this._visibilityObserver?.disconnect(), globalThis.IntersectionObserver === void 0) {
-			this._visibleForLoad = !0;
-			return;
-		}
-		this._visibilityObserver = new IntersectionObserver((e) => {
+		this._visibilityObserver?.disconnect(), globalThis.IntersectionObserver === void 0 ? this._visibleForLoad = !0 : (this._visibilityObserver = new IntersectionObserver((e) => {
 			let t = e.some((e) => e.isIntersecting || e.intersectionRatio > 0);
 			t !== this._visibleForLoad && (this._visibleForLoad = t, t && this._deferredLoadPending && this._requestActiveSeriesLoad());
-		}, { rootMargin: "320px 0px" }), this._visibilityObserver.observe(this);
+		}, { rootMargin: "320px 0px" }), this._visibilityObserver.observe(this));
 	}
 	_setupResizeObserver() {
 		this._resizeObserver?.disconnect(), globalThis.ResizeObserver !== void 0 && (this._resizeObserver = new ResizeObserver(() => {
@@ -3069,4 +3008,3 @@ customElements.get("universal-heatmap-card") || customElements.define(wn, kn), c
 	description: "Canvas heatmaps for Home Assistant recorder statistics and short history ranges.",
 	documentationURL: "https://github.com/gcs8/universal-heatmap-card"
 }), console.info(`%c${Tn}%c ${En}`, "color: #3a6ea5; font-weight: 700;", "color: inherit;");
-//#endregion

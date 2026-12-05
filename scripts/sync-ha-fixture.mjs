@@ -276,7 +276,6 @@ const fixture = {
     kind: sampleConfig.enabled
       ? "home_assistant_recorder_metric_samples"
       : "home_assistant_recorder_statistics",
-    url: stripTrailingSlash(haUrl),
     period: "mixed",
     days,
     statistic_types: statisticTypes,
@@ -406,9 +405,11 @@ Options:
   --sample-seed <text>         Optional deterministic sample seed
   --metric-type <id>           Limit sampling to a metric group. Can be repeated.
 
+Store the env file outside the repository and set HA_FIXTURE_ENV to its path.
+Git ignores *.env files and the Vite dev server denies access to them.
+
 Example ignored config:
   {
-    "env": "demo/fixtures/homeassistant.env",
     "entities": ["sensor.example_power"],
     "days": 14,
     "sample": {
