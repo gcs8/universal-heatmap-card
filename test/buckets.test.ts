@@ -1,3 +1,4 @@
+import { restoreTimeZone } from "./helpers/tz";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   generateBucketWindows,
@@ -7,21 +8,14 @@ import {
 
 describe("bucket generation", () => {
   it("generates day buckets across a range", () => {
-    const windows = generateBucketWindows(
-      {
-        start: new Date("2026-05-01T12:00:00Z"),
-        end: new Date("2026-05-04T00:00:00Z"),
-      },
-      "day",
-    );
+    const start = new Date(2026, 4, 1, 12);
+    const end = new Date(2026, 4, 4);
+    const windows = generateBucketWindows({ start, end }, "day");
 
-    expect(windows).toHaveLength(3);
-    expect(windows[0]?.start.getTime()).toBeLessThanOrEqual(
-      new Date("2026-05-01T12:00:00Z").getTime(),
-    );
-    expect(windows[0]?.end.getTime()).toBeGreaterThan(
-      new Date("2026-05-01T12:00:00Z").getTime(),
-    );
+    expect(windows.map((window) => window.start)).toEqual([
+      new Date(2026, 4, 1), new Date(2026, 4, 2), new Date(2026, 4, 3),
+    ]);
+    expect(windows[2]?.end).toEqual(end);
   });
 });
 
@@ -29,8 +23,8 @@ describe("statisticsRowsToBuckets", () => {
   it("maps statistic rows into bucket values", () => {
     const windows = generateBucketWindows(
       {
-        start: new Date("2026-05-01T00:00:00Z"),
-        end: new Date("2026-05-03T00:00:00Z"),
+        start: new Date(2026, 4, 1),
+        end: new Date(2026, 4, 3),
       },
       "day",
     );
@@ -52,17 +46,17 @@ describe("historyRowsToBuckets", () => {
   it("aggregates raw numeric history", () => {
     const windows = generateBucketWindows(
       {
-        start: new Date("2026-05-01T00:00:00Z"),
-        end: new Date("2026-05-01T02:00:00Z"),
+        start: new Date(2026, 4, 1),
+        end: new Date(2026, 4, 1, 2),
       },
       "hour",
     );
     const buckets = historyRowsToBuckets(
       windows,
       [
-        { state: "1", last_changed: "2026-05-01T00:05:00Z" },
-        { state: "3", last_changed: "2026-05-01T00:55:00Z" },
-        { state: "6", last_changed: "2026-05-01T01:30:00Z" },
+        { state: "1", last_changed: new Date(2026, 4, 1, 0, 5).toISOString() },
+        { state: "3", last_changed: new Date(2026, 4, 1, 0, 55).toISOString() },
+        { state: "6", last_changed: new Date(2026, 4, 1, 1, 30).toISOString() },
       ],
       "mean",
       "empty",
@@ -79,9 +73,7 @@ describe("DST hour buckets (America/New_York)", () => {
     process.env.TZ = "America/New_York";
   });
 
-  afterAll(() => {
-    process.env.TZ = originalTz;
-  });
+  afterAll(() => restoreTimeZone(originalTz));
 it("keeps every 5-minute bucket across the fall-back transition", () => {
   const windows = generateBucketWindows(
     {

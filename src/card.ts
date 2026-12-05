@@ -305,7 +305,7 @@ export class UniversalHeatmapCard extends LitElement {
     if (config.navigation.mode === "dropdown") {
       return html`
         <div class="nav">
-          <select @change=${this._handleSelectChange}>
+          <select aria-label="Select entity" @change=${this._handleSelectChange}>
             ${config.entities.map(
               (entity, index) => html`
                 <option value=${index} ?selected=${index === this._activeIndex}>

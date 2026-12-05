@@ -1,3 +1,4 @@
+import { withTimeZone } from "./helpers/tz";
 import { LitElement, nothing } from "lit";
 import { calculateRange, normalizeConfig } from "../src/config";
 import { generateBucketWindows } from "../src/data/buckets";
@@ -77,10 +78,13 @@ async function select(card: Card, index: number): Promise<void> {
 
 beforeEach(() => {
   vi.stubGlobal("window", { devicePixelRatio: 2 });
-  resetHeatmapRequestQueueForTests();
   vi.mocked(fetchHeatmapBuckets).mockReset();
 });
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => {
+  resetHeatmapRequestQueueForTests();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 function canvasFixture(card: Card, width = 640) {
   const state = inside(card);
@@ -394,11 +398,36 @@ describe("card geometry and resize lifecycle", () => {
     },
   );
 
+  it("draws formatted daily values on a wide canvas", () => {
+    const card = cardFixture();
+    const state = inside(card);
+    const { ctx } = canvasFixture(card, 640);
+    card.hass!.locale = { language: "en-US" };
+    state._normalized = normalizeConfig({
+      entity: "sensor.a",
+      range: { start: "2026-05-01", end: "2026-05-04" },
+      bucket: { interval: "day" },
+      scale: { min: 0, max: 10 },
+      tiles: { show_values: true },
+      axes: { show: false },
+    });
+    const values = [1.24, 9.87, null];
+    const windows = generateBucketWindows(calculateRange(state._normalized.range), "day");
+    state._buckets = values.map((value, index) => ({
+      ...windows[index]!, value, source: "statistics",
+      quality: value === null ? "missing" : "ok",
+    }));
+    state._scale = buildScale(state._buckets, state._normalized.scale);
+
+    state._drawHeatmap();
+
+    expect(state._renderLayout!.cell).toBeGreaterThanOrEqual(9);
+    expect(ctx.fillText.mock.calls.map(([label]) => label)).toEqual(["1.2", "9.9"]);
+    expect(ctx.strokeText.mock.calls).toEqual(ctx.fillText.mock.calls);
+  });
 
   it("retains distinct narrow fall-back cells and offset-disambiguated hover targets", () => {
-    const previousTz = process.env.TZ;
-    process.env.TZ = "America/New_York";
-    try {
+    withTimeZone("America/New_York", () => {
       const card = cardFixture();
       const state = inside(card);
       const { ctx } = canvasFixture(card, 208);
@@ -420,9 +449,7 @@ describe("card geometry and resize lifecycle", () => {
         expect(state._tooltip?.bucket).toBe(state._buckets[slot + 1]);
         expect(state._tooltip?.label).toContain(offset);
       }
-    } finally {
-      process.env.TZ = previousTz;
-    }
+    });
   });
 
   it("keeps carried markers inside tiny cells with axes hidden", () => {

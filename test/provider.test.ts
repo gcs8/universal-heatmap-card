@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { normalizeConfig } from "../src/config";
 import { fetchHeatmapBuckets } from "../src/data/provider";
 import type { HistoryStateRow, HomeAssistant } from "../src/types";
@@ -44,11 +44,9 @@ function autoConfig(hours = 2, rawHistoryHours = 24) {
   });
 }
 
-describe("fetchHeatmapBuckets history fallback", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
+afterEach(() => vi.useRealTimers());
 
+describe("fetchHeatmapBuckets history fallback", () => {
   it("encodes the history query into the path instead of a GET body", async () => {
     const calls: Array<{ method: string; path: string; parameters?: unknown }> = [];
     const hass = historyHass((method, path, parameters) => {
@@ -108,6 +106,11 @@ describe("fetchHeatmapBuckets history fallback", () => {
 });
 
 describe("fetchHeatmapBuckets automatic provider diagnostics", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 4, 1, 12, 30));
+  });
+
   it("warns when a statistics failure falls back to successful raw history", async () => {
     const hass = autoHass(async () => {
       throw new Error("statistics unavailable; token=do-not-expose");
