@@ -2,6 +2,10 @@
 
 This project treats npm install-time execution as a supply-chain risk.
 
+## Reporting a Vulnerability
+
+Use [GitHub Security Advisories](https://github.com/gcs8/universal-heatmap-card/security/advisories/new) to report a vulnerability privately. If the reporting form is unavailable, open an issue asking the maintainer to enable private reporting. Keep the details for the private advisory.
+
 ## Dependency Install Rules
 
 - Use `npm ci --ignore-scripts` for clean installs.
@@ -14,7 +18,7 @@ The repo-level `.npmrc` sets `ignore-scripts=true`, so dependency lifecycle scri
 
 ## Expected Lifecycle Scripts
 
-The current tree includes `esbuild`, which declares a `postinstall` script in its package metadata. The clean bootstrap is validated with lifecycle scripts disabled so this package cannot execute during install.
+The lockfile marks the optional macOS-only (`darwin`) dependency `fsevents` as having an install script. The CI guard checks this exception, and clean installs use `--ignore-scripts` on every platform.
 
 ## Safe Bootstrap
 
@@ -30,7 +34,9 @@ Run `npm audit` as a vulnerability signal, not as proof that the dependency tree
 
 Workflow actions are pinned to full commit SHAs. Refresh those pins deliberately during release maintenance rather than using moving refs such as tags or branch names.
 
-Dependabot is configured for GitHub Actions and npm update PRs. Treat those PRs as prompts for review, not automatic approval.
+The pinned `hacs/action` revision uses the container image `ghcr.io/hacs/action:main`. The image tag can resolve to a different digest while the action commit stays the same.
+
+Dependabot checks GitHub Actions and npm weekly with a seven-day cooldown for version updates. Treat those PRs as prompts for review, not automatic approval.
 
 ## Dependency Update Policy
 
