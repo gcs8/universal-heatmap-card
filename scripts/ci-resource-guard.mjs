@@ -66,22 +66,29 @@ function put(mapping, rawKey, value) {
 
 // Consume a complete quoted token before looking for a comment or flow delimiter.
 const yamlToken = /"(?:\\.|[^"\\])*"|'(?:''|[^'])*'|./gy;
+const disallowedControlOrUnicodeSpace =
+  /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
+const trimAscii = (value) => value.replace(/^[ \t]+|[ \t]+$/g, "");
+const trimAsciiEnd = (value) => value.replace(/[ \t]+$/g, "");
 
 function splitYaml(text, flow = false) {
   const parts = [];
   let start = 0;
   for (const match of text.matchAll(yamlToken)) {
     const token = match[0];
-    if (token === "#" && (match.index === 0 || /\s/.test(text[match.index - 1]))) {
-      return [...parts, text.slice(start, match.index).trimEnd()];
+    if (
+      token === "#" &&
+      (match.index === 0 || text[match.index - 1] === " " || text[match.index - 1] === "\t")
+    ) {
+      return [...parts, trimAsciiEnd(text.slice(start, match.index))];
     }
     if (flow && /^[\[\]{}]$/.test(token)) throw Error("nested flow collections are unsupported");
     if (flow && token === ",") {
-      parts.push(text.slice(start, match.index).trim());
+      parts.push(trimAscii(text.slice(start, match.index)));
       start = match.index + 1;
     }
   }
-  return [...parts, text.slice(start).trim()];
+  return [...parts, trimAscii(text.slice(start))];
 }
 
 function inlineValue(text) {
@@ -103,6 +110,9 @@ function inlineValue(text) {
 }
 
 function parseYaml(text) {
+  if (disallowedControlOrUnicodeSpace.test(text)) {
+    throw Error("workflow contains disallowed control or non-ASCII whitespace characters");
+  }
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   let pos = 0;
   const indentation = (line) => line.length - line.trimStart().length;

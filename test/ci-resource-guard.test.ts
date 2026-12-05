@@ -196,6 +196,16 @@ describe("workflow resource guard", () => {
     }
     expect(checkSteps(configured + configured)).toEqual([]);
   });
+
+  it.each([
+    ["non-breaking space before hash", "      - run: echo ok\u00a0#; npm install\n"],
+    ["line separator after comment", "      # note\u2028      - run: npm install\n"],
+    ["paragraph separator after comment", "      # note\u2029      - run: npm install\n"],
+    ["next-line control after comment", "      # note\u0085      - run: npm install\n"],
+    ["byte-order mark", "\ufeff      - run: npm test\n"],
+  ])("rejects %s in workflow text", (_label, step) => {
+    expect(checkSteps(step)).toEqual([expect.stringContaining("disallowed control or non-ASCII whitespace")]);
+  });
 });
 
 describe("lockfile install scripts", () => {
