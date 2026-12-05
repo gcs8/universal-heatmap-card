@@ -1,6 +1,20 @@
 import { defineConfig } from "vite";
 
 export default defineConfig({
+  server: {
+    fs: {
+      deny: [
+        ".env",
+        ".env.*",
+        "*.env",
+        "*.{crt,pem,key,p12,pfx,cer,der}",
+        ".npmrc",
+        ".yarnrc.yml",
+        "**/.git/**",
+        "**/local-sync-config.json",
+      ],
+    },
+  },
   build: {
     outDir: "dist",
     emptyOutDir: true,

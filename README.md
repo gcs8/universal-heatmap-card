@@ -254,7 +254,7 @@ Run the local demo harness:
 npm run dev
 ```
 
-Then open `http://localhost:5173/demo/`.
+Then open `http://127.0.0.1:5173/demo/`.
 
 Regenerate the standalone interactive SVG used in this README:
 
@@ -266,11 +266,12 @@ npm run docs:demo-svg
 
 The demo can switch between generated data and a local static Home Assistant export. The real fixture and local sync config are intentionally gitignored.
 
+Store `HA_URL` and `HA_TOKEN` in an env file outside the repository. Set `HA_FIXTURE_ENV` to the file's path, or pass it with `--env`. Git ignores `.env`, `.env.*`, and `*.env` files. The Vite dev server denies access to those files and to `local-sync-config.json`.
+
 Create `demo/fixtures/local-sync-config.json`:
 
 ```json
 {
-  "env": "demo/fixtures/homeassistant.env",
   "entities": ["sensor.example_power"],
   "days": 14,
   "sample": {
