@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 
 export default defineConfig({
@@ -19,17 +20,15 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     sourcemap: false,
-    lib: {
-      entry: "src/index.ts",
-      formats: ["es"],
-      fileName: () => "universal-heatmap-card.js",
-    },
+    minify: "terser",
     rolldownOptions: {
+      input: fileURLToPath(new URL("./src/index.ts", import.meta.url)),
+      experimental: { attachDebugInfo: "none" },
       output: {
+        format: "es",
         codeSplitting: false,
-        comments: {
-          legal: true,
-        },
+        entryFileNames: "universal-heatmap-card.js",
+        comments: { legal: true },
       },
     },
   },

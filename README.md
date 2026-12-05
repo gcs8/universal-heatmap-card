@@ -2,11 +2,10 @@
 
 A Home Assistant custom card for reusable time-bucket heatmaps across numeric sensors, units, and update frequencies.
 
-[![Universal Heatmap Card interactive SVG demo](docs/images/demo-heatmap.svg)](docs/images/demo-heatmap.svg)
+[![Static preview of hourly kitchen temperatures](docs/images/demo-heatmap.svg)](docs/images/demo-heatmap.svg)
 
-The SVG above is a self-contained synthetic demo when opened directly: room tabs,
-cell hover/click details, and a link to the full local demo harness. README
-previews may render it as a static image.
+The static SVG shows a week of synthetic kitchen temperatures. To explore the
+interactive card, run the local demo harness described under [Development](#development).
 
 This first pass is intentionally focused:
 
@@ -257,7 +256,7 @@ npm run dev
 
 Then open `http://127.0.0.1:5173/demo/`.
 
-Regenerate the standalone interactive SVG used in this README:
+Regenerate the static SVG preview used in this README:
 
 ```sh
 npm run docs:demo-svg
@@ -304,7 +303,7 @@ CI runs workflow resource guards, unit tests, builds the release bundle, and val
 
 ## Pre-Release Checklist
 
-- Confirm `hacs.json` points at `dist/universal-heatmap-card.js` and the built file is included in the release.
+- Confirm `hacs.json` sets `"filename": "universal-heatmap-card.js"` (HACS resolves it from `dist/` when `content_in_root` is unset) and `dist/universal-heatmap-card.js` is included in the release.
 - Confirm `dist/universal-heatmap-card.js` is committed and matches `npm run build`.
 - Run `npm test`, `npm run ci:guard`, `npm run perf`, `npm run build`, and `npm audit --omit optional`.
 - Review pinned GitHub Action SHAs before release bumps; Dependabot is configured to open reviewable action and npm update PRs instead of tracking moving refs.
