@@ -4,6 +4,10 @@ import { calculateRange, normalizeConfig } from "../src/config";
 import { generateBucketWindows } from "../src/data/buckets";
 import {
   canvasGapForInterval,
+  canvasWidthForContainer,
+  countDailyGridRows,
+  countMonthlyGridRows,
+  estimateCardChromeHeight,
   columnsForInterval,
   countHourlyGridRows,
   estimateCanvasHeight,
@@ -62,6 +66,61 @@ describe("sections layout estimates", () => {
         48 * 7 +
         47 * canvasGapForInterval("5minute"),
     ).toBeLessThanOrEqual(560);
+  });
+
+  it.each([NaN, Infinity, -Infinity, 0, -1])("falls back to usable dimensions for %s", (value) => {
+    expect(canvasWidthForContainer(value)).toBe(48);
+    expect(sectionSpanHeight(value)).toBe(56);
+    expect(columnsForInterval("week", value)).toBe(1);
+    const fit = fitCanvasColumns({ width: value, cols: value, interval: "week", labelWidth: value, reserveValues: false });
+    expect(fit).toMatchObject({ width: 48, cell: 22, labelWidth: 0 });
+    expect(Number.isFinite(fit.gap)).toBe(true);
+    const placement = placeBucketsOnGrid([{ start: new Date(0) }], "week", value);
+    expect(placement).toMatchObject({ cols: 1, rows: 1, cells: [{ row: 0, col: 0 }] });
+  });
+
+  it("handles invalid and empty calendar ranges", () => {
+    const date = new Date(0);
+    const invalid = new Date(NaN);
+    for (const range of [{ start: invalid, end: date }, { start: date, end: invalid }, { start: date, end: date }]) {
+      expect(countDailyGridRows(range)).toBe(1);
+      expect(countMonthlyGridRows(range)).toBe(1);
+    }
+    expect(utcOffsetLabel(invalid)).toBe("");
+    for (const interval of ["day", "month", "hour"] as const) {
+      const placed = placeBucketsOnGrid([{ start: invalid }, { start: date }], interval);
+      expect(placed.rows).toBe(1);
+      expect(placed.cells).toHaveLength(1);
+      expect(placed.cells[0]).toMatchObject({ index: 1, row: 0 });
+      expect(Number.isFinite(placed.cells[0]?.col)).toBe(true);
+    }
+  });
+
+  it.each([
+    { interval: "5minute" as const, hours: 24, minute: 3 },
+    { interval: "5minute" as const, hours: 24, minute: 0 },
+    { interval: "week" as const, hours: 7 * 24 * 5, minute: 0 },
+    { interval: "week" as const, hours: 7 * 24 * 10, minute: 0 },
+    { interval: "week" as const, hours: 7 * 24 * 11, minute: 0 },
+  ])("sizes a rolling $hours-hour $interval grid from its aligned buckets at minute $minute", ({ interval, hours, minute }) => {
+    const now = new Date(2026, 4, 13, 12, minute);
+    const config = normalizeConfig({
+      entity: "sensor.a", range: { hours, align: "rolling" }, bucket: { interval },
+    });
+    const windows = generateBucketWindows(calculateRange(config.range, now), interval);
+    const { rows, cols } = placeBucketsOnGrid(windows, interval);
+    expect(estimateGridRows(config, now)).toBe(rows);
+    for (const width of [73, 560]) {
+      const fit = fitCanvasColumns({
+        width, cols, interval, labelWidth: rowLabelWidthForInterval(interval), reserveValues: false,
+      });
+      const height = 18 + rows * fit.cell + (rows - 1) * fit.gap;
+      expect(estimateCanvasHeight(config, width, now)).toBe(height);
+      if (width === 560) {
+        const total = height + estimateCardChromeHeight(config);
+        expect(estimateSectionGridRows(config, {}, now)).toBe(Math.max(4, Math.min(12, sectionRowsForHeight(total))));
+      }
+    }
   });
 
   it("uses Home Assistant's documented section row math", () => {
@@ -173,6 +232,18 @@ describe("hour grid placement across DST transitions (America/New_York)", () => 
     expect(rendered.rows).toBe(2);
     expect(estimateGridRows(config, now)).toBe(rendered.rows);
     expect(estimateCanvasHeight(config, 560, now)).toBe(57);
+  });
+
+  it("counts rolling five-minute windows starting in the second fall-back hour", () => {
+    const config = normalizeConfig({
+      entity: "sensor.a", bucket: { interval: "5minute" },
+      range: { start: "2026-11-01T01:03:00-05:00", end: "2026-11-01T05:00:00-05:00" },
+    });
+    const now = new Date("2026-11-02T00:00:00Z");
+    const windows = generateBucketWindows(calculateRange(config.range, now), "5minute");
+    expect(windows).toHaveLength(48);
+    expect(estimateGridRows(config, now)).toBe(placeBucketsOnGrid(windows, "5minute").rows);
+    expect(estimateGridRows(config, now)).toBe(1);
   });
 
   it("counts hourly calendar rows without materializing every bucket", () => {

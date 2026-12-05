@@ -39,6 +39,28 @@ function bucketsFor(values: number[]): BucketValue[] {
 }
 
 describe("scale", () => {
+  it("mirrors asymmetric stops in the selected domain", () => {
+    const colors = ["#000000", "#112233", "#334455", "#ffffff"];
+    for (const positions of [[0, 0.5, 0.75, 1], [10, 30, 40, 50]]) {
+      const stops = positions.map((value, index) => ({ value, color: colors[index]! }));
+      const scale = buildScale(buckets, { min: 10, max: 50, stops, invert: true });
+      expect(scale.stops).toEqual([10, 20, 30, 50].map((value, index) => ({
+        value, color: colors[3 - index],
+      })));
+      expect(stops.map((stop) => stop.value)).toEqual(positions);
+    }
+  });
+
+  it("displays localized zero when a negative value rounds to zero", () => {
+    const scale = buildScale(buckets, { unit: "V" });
+    for (const locale of ["en-US", "ar-EG"]) {
+      for (const value of [-0, -0.0049]) {
+        expect(formatValue(value, scale, locale)).toBe(formatValue(0, scale, locale));
+      }
+    }
+    expect(formatValue(-0.005, scale, "en-US")).toBe("-0.01 V");
+  });
+
   it("builds a fixed scale", () => {
     const scale = buildScale(buckets, { min: 0, max: 100, unit: "%" });
 

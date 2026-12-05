@@ -1,5 +1,5 @@
 export function cellValueFontSize(cell: number): number {
-  if (cell < 9) {
+  if (!Number.isFinite(cell) || cell < 9) {
     return 0;
   }
   if (cell < 14) {
@@ -9,12 +9,8 @@ export function cellValueFontSize(cell: number): number {
 }
 
 export function cellValueFractionDigits(span: number, cell: number): number {
-  if (cell < 14) {
+  if (!Number.isFinite(cell) || cell < 18) {
     return 0;
   }
-  const digits = span < 1 ? 2 : span < 20 ? 1 : 0;
-  if (cell < 18) {
-    return Math.min(digits, 0);
-  }
-  return digits;
+  return span < 1 ? 2 : span < 20 ? 1 : 0;
 }
