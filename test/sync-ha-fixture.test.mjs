@@ -1,9 +1,9 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  callWebSocket, fetchAllStates, parseArgs, readEnvFile, readJsonConfig, toWebSocketUrl,
+  callWebSocket, fetchAllStates, main, parseArgs, readEnvFile, readJsonConfig, toWebSocketUrl,
 } from "../scripts/sync-ha-fixture.mjs";
 
 describe("fixture sync options", () => {
@@ -135,5 +135,120 @@ describe("fixture sync transport", () => {
     ws.message(JSON.stringify({ id: command.id, success: true, result: 8 }));
     await expect(pending).resolves.toBe(8);
     expect(ws.close).toHaveBeenCalledOnce();
+  });
+});
+
+describe("fixture sync recorder session", () => {
+  let directory;
+  let output;
+  let sockets;
+  const pinned = "sensor.pinned";
+  const sampled = "sensor.sampled";
+  const states = [pinned, sampled].map((entity_id) => ({
+    entity_id, state: "5", attributes: { device_class: "power" },
+  }));
+
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), "heatmap-sync-"));
+    output = join(directory, "fixture.json");
+    const configPath = join(directory, "config.json");
+    await writeFile(configPath, "{}\n", "utf8");
+    sockets = [];
+    vi.spyOn(process, "argv", "get").mockReturnValue([
+      "node", "sync-ha-fixture.mjs", "--config", configPath,
+      "--out", output, "--entity", pinned, "--sample",
+    ]);
+    vi.stubEnv("HA_FIXTURE_ENV", "");
+    vi.stubEnv("HA_URL", "https://home.example");
+    vi.stubEnv("HA_TOKEN", "fixture");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(states)));
+    vi.spyOn(console, "log").mockImplementation(() => {});
+  });
+
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  function mockRecorder(respond, authType = "auth_ok") {
+    class MockWebSocket extends EventTarget {
+      static CLOSED = 3;
+      messages = [];
+      close = vi.fn();
+
+      constructor() {
+        super();
+        sockets.push(this);
+        this.reply({ type: "auth_required" });
+      }
+
+      reply(message) {
+        queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", {
+          data: JSON.stringify(message),
+        })));
+      }
+
+      send(data) {
+        const message = JSON.parse(data);
+        this.messages.push(message);
+        if (message.type === "auth") {
+          this.reply({ type: authType });
+          return;
+        }
+        respond(this, message);
+      }
+    }
+    vi.stubGlobal("WebSocket", MockWebSocket);
+  }
+
+  it("authenticates once and routes pinned, discovery and sample commands by id", async () => {
+    mockRecorder((ws, message) => {
+      const result = message.type === "recorder/list_statistic_ids"
+        ? [{ statistic_id: sampled, has_mean: true }]
+        : { [message.statistic_ids[0]]: [{ mean: message.id }] };
+      ws.reply({ type: "result", id: message.id + 100, success: false });
+      ws.reply({ type: "result", id: message.id, success: true, result });
+    });
+
+    await main();
+    expect(sockets).toHaveLength(1);
+    const [ws] = sockets;
+    expect(ws.messages.map(({ type, id }) => [type, id])).toEqual([
+      ["auth", undefined],
+      ["recorder/statistics_during_period", 1],
+      ["recorder/list_statistic_ids", 2],
+      ["recorder/statistics_during_period", 3],
+    ]);
+    expect(ws.close).toHaveBeenCalledTimes(1);
+    const fixture = JSON.parse(await readFile(output, "utf8"));
+    expect(fixture.statistics).toEqual({ [pinned]: [{ mean: 1 }], [sampled]: [{ mean: 3 }] });
+  });
+
+  it("closes the session on rejected authentication", async () => {
+    const command = vi.fn();
+    mockRecorder(command, "auth_invalid");
+    await expect(main()).rejects.toThrow("authentication failed");
+    expect(command).not.toHaveBeenCalled();
+    expect(sockets[0].close).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [new Event("close"), "WebSocket closed"],
+    [new MessageEvent("message", { data: "{" }), "Invalid Home Assistant WebSocket message"],
+  ])("rejects an interrupted command and disposes of the socket", async (event, error) => {
+    mockRecorder((ws) => queueMicrotask(() => ws.dispatchEvent(event)));
+    await expect(main()).rejects.toThrow(error);
+    expect(sockets[0].close).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes the session and leaves the output unwritten on a command failure", async () => {
+    mockRecorder((ws, { id }) => {
+      ws.reply({ type: "result", id, success: false, error: { code: "failed" } });
+    });
+    await expect(main()).rejects.toThrow("request failed");
+    expect(sockets[0].close).toHaveBeenCalledTimes(1);
+    await expect(readFile(output)).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
