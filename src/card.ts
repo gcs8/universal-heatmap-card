@@ -55,6 +55,9 @@ const EDITOR_TAG = `${CARD_TAG}-editor`;
 
 const MAX_CACHE_ENTRIES = 64;
 const TRANSIENT_WARNING_BACKOFF_MS = 60_000;
+const MAX_CANVAS_DIMENSION = 16_384;
+const MAX_CANVAS_PIXELS = 16_777_216;
+const TOOLTIP_WIDTH = 220;
 
 interface WarningBackoffEntry extends CachedSeries {
   retryAfter: number;
@@ -294,15 +297,17 @@ export class UniversalHeatmapCard extends LitElement {
             : nothing}
           ${!emptyGrid && this._normalized.axes.show_key ? this._renderAxisKey() : nothing}
           <div class="canvas-wrap" ?hidden=${emptyGrid}>
-            <canvas
-              role="img"
-              tabindex="0"
-              aria-label=${this._heatmapDescription(title)}
-              @mousemove=${this._handleCanvasMove}
-              @mouseleave=${this._clearTooltip}
-              @keydown=${this._handleCanvasKeyDown}
-              @click=${this._handleCanvasClick}
-            ></canvas>
+            <div class="canvas-clip">
+              <canvas
+                role="img"
+                tabindex="0"
+                aria-label=${this._heatmapDescription(title)}
+                @mousemove=${this._handleCanvasMove}
+                @mouseleave=${this._clearTooltip}
+                @keydown=${this._handleCanvasKeyDown}
+                @click=${this._handleCanvasClick}
+              ></canvas>
+            </div>
             ${this._tooltip && this._normalized.tooltip.show
               ? html`<div
                   class="tooltip"
@@ -328,7 +333,7 @@ export class UniversalHeatmapCard extends LitElement {
     if (config.navigation.mode === "dropdown") {
       return html`
         <div class="nav">
-          <select aria-label="Select entity" @change=${this._handleSelectChange}>
+          <select aria-label="Select entity" .value=${String(this._activeIndex)} @change=${this._handleSelectChange}>
             ${config.entities.map(
               (entity, index) => html`
                 <option value=${index} ?selected=${index === this._activeIndex}>
@@ -851,13 +856,23 @@ export class UniversalHeatmapCard extends LitElement {
     const width = canvasWidthForContainer(containerWidth);
     const maxCanvasHeight = this._boundedCanvasHeight();
     const layout = this._calculateLayout(width, maxCanvasHeight);
-    const ratio = window.devicePixelRatio || 1;
-    canvas.width = Math.floor(layout.width * ratio);
-    canvas.height = Math.floor(layout.height * ratio);
-    canvas.style.height = `${layout.height}px`;
-    canvas.style.width = `${layout.width}px`;
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    ctx.clearRect(0, 0, layout.width, layout.height);
+    const { canvasWidth, height } = layout;
+    const dpr = window.devicePixelRatio;
+    const ratio = Math.min(
+      Number.isFinite(dpr) && dpr > 0 ? dpr : 1,
+      MAX_CANVAS_DIMENSION / Math.max(canvasWidth, height),
+      Math.sqrt(MAX_CANVAS_PIXELS / (canvasWidth * height)),
+    );
+    const bitmapWidth = Math.max(1, Math.floor(canvasWidth * ratio));
+    const bitmapHeight = Math.max(1, Math.floor(height * ratio));
+    // Shrink before growing the other dimension on a redraw.
+    if (canvas.height > bitmapHeight) canvas.height = bitmapHeight;
+    if (canvas.width !== bitmapWidth) canvas.width = bitmapWidth;
+    if (canvas.height !== bitmapHeight) canvas.height = bitmapHeight;
+    canvas.style.height = `${height}px`;
+    canvas.style.width = `${canvasWidth}px`;
+    ctx.setTransform(bitmapWidth / canvasWidth, 0, 0, bitmapHeight / height, 0, 0);
+    ctx.clearRect(0, 0, canvasWidth, height);
     this._drawAxes(ctx, layout);
 
     for (const cell of this._placement?.cells ?? []) {
@@ -911,23 +926,27 @@ export class UniversalHeatmapCard extends LitElement {
       labelWidth: this._shouldShowRowLabels() ? rowLabelWidthForInterval(interval) : 0,
       reserveValues: this._shouldReserveForTileValues(),
     });
-    const { gap, labelWidth } = fit;
+    const { labelWidth } = fit;
+    let gap = fit.gap;
     const labelHeight = this._shouldShowXAxisLabels() ? 18 : 0;
     const rows = placement.rows;
-    const minCell = 7;
     let cell = fit.cell;
-    if (typeof maxHeight === "number") {
-      const availableGridHeight = Math.max(0, maxHeight - labelHeight);
-      const heightBoundCell = Math.floor((availableGridHeight - Math.max(0, rows - 1) * gap) / rows);
-      if (Number.isFinite(heightBoundCell) && heightBoundCell >= minCell) {
-        cell = Math.min(cell, heightBoundCell);
-      }
+    if (maxHeight !== undefined && Number.isFinite(maxHeight)) {
+      const available = Math.max(0, maxHeight - labelHeight);
+      // Preserve three colored pixels per pixel of spacing, as in the width
+      // fit. A gap of g needs 3g pixels in each row and g between rows.
+      gap = Math.min(gap, Math.floor(available / (4 * rows - 1)));
+      cell = Math.max(1, Math.min(cell, Math.floor((available - (rows - 1) * gap) / rows)));
     }
     const actualGridWidth = cols * cell + Math.max(0, cols - 1) * gap;
     const gridHeight = rows * cell + Math.max(0, rows - 1) * gap;
     const height = labelHeight + gridHeight;
 
+    // Keep the fractional-column remainder on width-fitted grids and leave
+    // room for the last axis label on a grid narrower than its container.
+    const rightMargin = Math.max(8, cols - 1);
     return {
+      canvasWidth: Math.min(fit.width, labelWidth + actualGridWidth + rightMargin),
       cols,
       rows,
       cell,
@@ -1046,11 +1065,7 @@ export class UniversalHeatmapCard extends LitElement {
       return undefined;
     }
 
-    const budget = sectionSpanHeight(rows) - estimateCardChromeHeight(config, this._layoutState());
-    if (budget <= 0) {
-      return undefined;
-    }
-    return Math.max(120, budget);
+    return Math.max(0, sectionSpanHeight(rows) - estimateCardChromeHeight(config, this._layoutState()));
   }
 
   private _shouldBoundToGrid(): boolean {
@@ -1140,7 +1155,7 @@ export class UniversalHeatmapCard extends LitElement {
     const pointerY = event.clientY - rect.top;
     // CSS may scale the canvas before a resize redraw, or below the minimum
     // layout width. Hit-test in layout pixels, but place the tooltip in CSS pixels.
-    const x = pointerX * this._renderLayout.width / rect.width;
+    const x = pointerX * this._renderLayout.canvasWidth / rect.width;
     const y = pointerY * this._renderLayout.height / rect.height;
     const stride = this._renderLayout.cell + this._renderLayout.gap;
     if (
@@ -1154,11 +1169,16 @@ export class UniversalHeatmapCard extends LitElement {
     }
     const col = Math.floor((x - this._renderLayout.gridX) / stride);
     const row = Math.floor((y - this._renderLayout.gridY) / stride);
+    const withinColumn = x - this._renderLayout.gridX - col * stride;
+    const withinRow = y - this._renderLayout.gridY - row * stride;
+    if (withinColumn >= this._renderLayout.cell || withinRow >= this._renderLayout.cell) {
+      this._tooltip = undefined;
+      return;
+    }
     const columnCells = (this._placement?.cells ?? []).filter(
       (candidate) => candidate.row === row && candidate.col === col,
     );
     const slots = columnCells[0]?.slots ?? 1;
-    const withinColumn = x - this._renderLayout.gridX - col * stride;
     const slot = Math.min(
       slots - 1,
       Math.max(0, Math.floor((withinColumn / this._renderLayout.cell) * slots)),
@@ -1177,8 +1197,9 @@ export class UniversalHeatmapCard extends LitElement {
       this._scale,
       this.hass?.locale?.language,
     )}`;
+    const containerWidth = canvas.parentElement?.clientWidth || rect.width;
     this._tooltip = {
-      x: Math.min(pointerX + 12, rect.width - 160),
+      x: Math.max(0, Math.min(pointerX + 12, Math.max(0, containerWidth - TOOLTIP_WIDTH))),
       y: Math.max(4, pointerY - 28),
       bucket,
       label,
@@ -1539,6 +1560,11 @@ export class UniversalHeatmapCard extends LitElement {
     }
 
     .grid-bound .canvas-wrap {
+      min-height: 0;
+      overflow: visible;
+    }
+
+    .grid-bound .canvas-clip {
       overflow: hidden;
     }
 
@@ -1626,7 +1652,9 @@ export class UniversalHeatmapCard extends LitElement {
       box-shadow: var(--ha-card-box-shadow, 0 2px 8px rgba(0, 0, 0, 0.22));
       color: var(--primary-text-color);
       font-size: 12px;
-      max-width: 220px;
+      box-sizing: border-box;
+      max-width: min(100%, ${TOOLTIP_WIDTH}px);
+      overflow-wrap: anywhere;
       padding: 6px 8px;
       pointer-events: none;
       position: absolute;

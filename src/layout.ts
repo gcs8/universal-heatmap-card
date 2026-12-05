@@ -1,4 +1,5 @@
 import { calculateRange, estimateCellCount } from "./config";
+import { alignStart } from "./data/buckets";
 import type { BucketInterval, DateRange, NormalizedConfig } from "./types";
 
 export const SECTION_GRID_ROW_HEIGHT = 56;
@@ -70,7 +71,7 @@ export function placeBucketsOnGrid(
   interval: BucketInterval,
   cols = columnsForInterval(interval, Math.max(1, buckets.length)),
 ): GridPlacement {
-  const safeCols = Math.max(1, Math.floor(cols));
+  const safeCols = positiveInteger(cols);
   const cells: GridCell[] = [];
 
   if (interval === "day" || interval === "month") {
@@ -80,12 +81,13 @@ export function placeBucketsOnGrid(
 
     buckets.forEach((bucket, index) => {
       const start = bucket.start;
+      if (!Number.isFinite(start.getTime())) return;
       const rawCol = interval === "day" ? (start.getDay() + 6) % 7 : start.getMonth();
       const col = Math.min(safeCols - 1, Math.max(0, rawCol));
       const year = start.getFullYear();
       const newRow = interval === "day"
-        ? index === 0 || col <= previousCol
-        : index === 0 || year !== previousYear;
+        ? row < 0 || col <= previousCol
+        : row < 0 || year !== previousYear;
       if (newRow) {
         row += 1;
       }
@@ -129,6 +131,7 @@ export function placeBucketsOnGrid(
 
   buckets.forEach((bucket, index) => {
     const start = bucket.start;
+    if (!Number.isFinite(start.getTime())) return;
     const key = `${start.getFullYear()}-${start.getMonth()}-${start.getDate()}`;
     if (key !== dayKey) {
       dayKey = key;
@@ -151,6 +154,7 @@ export function placeBucketsOnGrid(
 /** Formats a date's local UTC offset, used to disambiguate repeated DST hours. */
 export function utcOffsetLabel(date: Date): string {
   const offsetMinutes = -date.getTimezoneOffset();
+  if (!Number.isFinite(offsetMinutes)) return "";
   const sign = offsetMinutes < 0 ? "-" : "+";
   const absolute = Math.abs(offsetMinutes);
   const hours = String(Math.floor(absolute / 60)).padStart(2, "0");
@@ -159,7 +163,7 @@ export function utcOffsetLabel(date: Date): string {
 }
 
 export function sectionSpanHeight(rows: number): number {
-  const safeRows = Math.max(1, Math.floor(rows));
+  const safeRows = positiveInteger(rows);
   return safeRows * SECTION_GRID_ROW_HEIGHT + Math.max(0, safeRows - 1) * SECTION_GRID_GAP;
 }
 
@@ -230,11 +234,8 @@ export function estimateCanvasHeight(
   width = REFERENCE_CARD_WIDTH,
   now = new Date(),
 ): number {
-  const estimate = estimateCellCount(config, now);
-  if (estimate > config.data.max_cells) return 0;
-  const count = Math.max(1, estimate);
-  const cols = columnsForInterval(config.bucket.interval, count);
-  const rows = estimateGridRows(config, now);
+  if (estimateCellCount(config, now) > config.data.max_cells) return 0;
+  const { rows, cols } = estimateGridDimensions(config, now);
   const { cell, gap } = fitCanvasColumns({
     width, cols, interval: config.bucket.interval,
     labelWidth: config.axes.show && config.axes.y_labels ? rowLabelWidthForInterval(config.bucket.interval) : 0,
@@ -247,7 +248,7 @@ export function estimateCanvasHeight(
 
 /** One logical pixel per column even below the densest grid's supported width. */
 export function canvasWidthForContainer(width: number): number {
-  return Math.max(48, Math.floor(width));
+  return Math.max(48, positiveInteger(width));
 }
 
 /** Share the width fit between the renderer and height estimates. */
@@ -258,17 +259,19 @@ export function fitCanvasColumns(options: {
   labelWidth: number;
   reserveValues: boolean;
 }): { width: number; cell: number; gap: number; labelWidth: number } {
-  const { cols, interval } = options;
+  const { interval } = options;
+  const cols = positiveInteger(options.cols);
+  const preferredLabelWidth = Number.isFinite(options.labelWidth) ? Math.max(0, options.labelWidth) : 0;
   const width = canvasWidthForContainer(options.width);
   // Preserve color-bearing pixels before decorative gaps at narrow widths.
-  const gaplessCell = Math.floor(Math.max(0, width - options.labelWidth) / cols);
+  const gaplessCell = Math.floor(Math.max(0, width - preferredLabelWidth) / cols);
   const gap = Math.min(
     canvasGapForInterval(interval),
     Math.floor(gaplessCell / 3),
     Math.floor(Math.max(0, width - cols) / Math.max(1, cols - 1)),
   );
   const gapsWidth = Math.max(0, cols - 1) * gap;
-  const labelWidth = Math.min(options.labelWidth, Math.max(0, width - cols - gapsWidth));
+  const labelWidth = Math.min(preferredLabelWidth, Math.max(0, width - cols - gapsWidth));
   const maxCell = options.reserveValues ? CANVAS_VALUE_MAX_CELL : CANVAS_MAX_CELL;
   // Value labels already degrade at small sizes. A preferred minimum must
   // never push the grid beyond the actual bitmap.
@@ -277,17 +280,39 @@ export function fitCanvasColumns(options: {
 }
 
 export function estimateGridRows(config: NormalizedConfig, now: Date): number {
-  const count = Math.max(1, estimateCellCount(config, now));
-  const cols = columnsForInterval(config.bucket.interval, count);
-  switch (config.bucket.interval) {
+  return estimateGridDimensions(config, now).rows;
+}
+
+function estimateGridDimensions(config: NormalizedConfig, now: Date): { rows: number; cols: number } {
+  const range = calculateRange(config.range, now);
+  const interval = config.bucket.interval;
+  const cols = columnsForInterval(interval, 1);
+  switch (interval) {
     case "hour":
-      return countHourlyGridRows(calculateRange(config.range, now));
+      return { rows: countHourlyGridRows(range), cols };
     case "day":
-      return countDailyGridRows(calculateRange(config.range, now));
+      return { rows: countDailyGridRows(range), cols };
     case "month":
-      return countMonthlyGridRows(calculateRange(config.range, now));
-    default:
-      return Math.ceil(count / cols);
+      return { rows: countMonthlyGridRows(range), cols };
+    case "week": {
+      const weeks = countDailyGridRows(range);
+      const weekCols = columnsForInterval(interval, weeks);
+      return { rows: Math.ceil(weeks / weekCols), cols: weekCols };
+    }
+    case "5minute": {
+      const step = 5 * 60_000;
+      // A repeated local hour can align into the earlier offset. Skip whole
+      // elapsed buckets ending before the range, just as generation does.
+      const offset = (range.start.getTime() - alignStart(range.start, interval).getTime()) % step;
+      const count = Math.ceil((range.end.getTime() - range.start.getTime() + offset) / step);
+      return { rows: Math.ceil(count / cols), cols };
+    }
+    default: {
+      // Keep estimation usable for an unrecognized interval in runtime YAML.
+      const count = Math.max(1, estimateCellCount(config, now));
+      const fallbackCols = columnsForInterval(interval, count);
+      return { rows: Math.ceil(count / fallbackCols), cols: fallbackCols };
+    }
   }
 }
 
@@ -296,6 +321,7 @@ export function estimateGridRows(config: NormalizedConfig, now: Date): number {
  * i.e. the rows placeBucketsOnGrid renders for a daily grid.
  */
 export function countDailyGridRows(range: DateRange): number {
+  if (!(range.start < range.end)) return 1;
   const firstDay = localCalendarDayTimestamp(range.start);
   const lastDay = localCalendarDayTimestamp(new Date(range.end.getTime() - 1));
   const firstMonday = mondayOfCalendarDay(firstDay);
@@ -308,6 +334,7 @@ export function countDailyGridRows(range: DateRange): number {
  * i.e. the rows placeBucketsOnGrid renders for a monthly grid.
  */
 export function countMonthlyGridRows(range: DateRange): number {
+  if (!(range.start < range.end)) return 1;
   const firstYear = range.start.getFullYear();
   const lastYear = new Date(range.end.getTime() - 1).getFullYear();
   return Math.max(1, lastYear - firstYear + 1);
@@ -396,7 +423,12 @@ export function columnsForInterval(interval: NormalizedConfig["bucket"]["interva
   if (interval === "month") {
     return 12;
   }
+  if (!Number.isFinite(count) || count <= 0) return 1;
   return Math.min(12, Math.ceil(Math.sqrt(count * 1.8)));
+}
+
+function positiveInteger(value: number): number {
+  return Number.isFinite(value) ? Math.max(1, Math.floor(value)) : 1;
 }
 
 function clamp(value: number, min: number, max: number): number {

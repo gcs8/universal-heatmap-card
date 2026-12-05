@@ -1,8 +1,8 @@
 import { withTimeZone } from "./helpers/tz";
-import { LitElement, nothing } from "lit";
+import { LitElement, nothing, type TemplateResult } from "lit";
 import { calculateRange, normalizeConfig } from "../src/config";
 import { generateBucketWindows } from "../src/data/buckets";
-import { estimateCanvasHeight } from "../src/layout";
+import { estimateCanvasHeight, estimateCardChromeHeight, sectionSpanHeight } from "../src/layout";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetHeatmapRequestQueueForTests, scheduleHeatmapRequest } from "../src/data/request-queue";
 import { buildScale } from "../src/scale";
@@ -35,6 +35,8 @@ interface Internals {
   _placement?: unknown;
   _renderSummary(): unknown;
   _renderLegend(): unknown;
+  _renderNavigation(): TemplateResult;
+  _calculateLayout(width: number, maxHeight?: number): HeatmapRenderLayout;
   _requestActiveSeriesLoad(): void;
   _tooltip?: TooltipState;
   _cache: Map<string, { result: ProviderResult; scale: ScaleModel; loadedAt: number }>;
@@ -693,6 +695,116 @@ describe("card geometry and resize lifecycle", () => {
     expect(ctx.strokeText.mock.calls).toEqual(ctx.fillText.mock.calls);
   });
 
+  it("binds the dropdown value on selection and programmatic reset", () => {
+    const state = inside(cardFixture());
+    state._normalized.navigation.mode = "dropdown";
+    for (const index of [0, 1, 0]) {
+      state._activeIndex = index;
+      const template = state._renderNavigation();
+      const part = template.strings.findIndex((text) => text.endsWith(".value="));
+      expect(template.values[part]).toBe(String(index));
+    }
+  });
+
+  it("fits a bounded grid continuously down to one pixel per row", () => {
+    const card = cardFixture();
+    const state = inside(card);
+    canvasFixture(card);
+    state._buckets = Array.from({ length: 24 }, (_, day) => ({
+      ...result(day).buckets[0]!, start: new Date(2026, 0, day + 1),
+    }));
+    let previousCell = 1;
+    for (let height = 18 + 24; height <= 320; height++) {
+      const layout = state._calculateLayout(640, height);
+      expect(layout.height).toBeLessThanOrEqual(height);
+      expect(layout.cell).toBeGreaterThanOrEqual(previousCell);
+      expect(layout.gap).toBeLessThanOrEqual(layout.cell);
+      previousCell = layout.cell;
+    }
+    expect(previousCell).toBeGreaterThan(7);
+    expect(state._calculateLayout(640, 42)).toMatchObject({ rows: 24, cell: 1, gap: 0, height: 42 });
+  });
+
+  it("uses the available section height even when the canvas budget is below 120 pixels", () => {
+    const card = cardFixture();
+    card.setConfig({ entity: "sensor.a", bucket: { interval: "hour" }, grid_options: { rows: 3 } });
+    const state = inside(card);
+    canvasFixture(card);
+    state._buckets = Array.from({ length: 24 }, (_, day) => ({
+      ...result(day).buckets[0]!, start: new Date(2026, 0, 1 + day),
+    }));
+    state._drawHeatmap();
+    const budget = sectionSpanHeight(3) - estimateCardChromeHeight(state._normalized);
+    expect(state._renderLayout!.height).toBeLessThanOrEqual(budget);
+    expect(state._renderLayout!.height).toBeGreaterThanOrEqual(24);
+  });
+
+  it("allocates only the daily grid width and maps hover into the tight canvas", () => {
+    const card = cardFixture();
+    const state = inside(card);
+    const { canvas } = canvasFixture(card, 3840);
+    state._normalized.bucket.interval = "day";
+    state._buckets = [result(1).buckets[0]!];
+    state._drawHeatmap();
+    const layout = state._renderLayout!;
+    const width = canvas.width / 2;
+    expect(width).toBeGreaterThanOrEqual(layout.gridX + layout.gridWidth);
+    expect(width).toBeLessThanOrEqual(260);
+    const col = (state._buckets[0]!.start.getDay() + 6) % 7;
+    state._handleCanvasMove({
+      currentTarget: { getBoundingClientRect: () => ({ left: 0, top: 0, width, height: layout.height }) },
+      clientX: layout.gridX + col * (layout.cell + layout.gap) + layout.cell / 2,
+      clientY: layout.gridY + layout.cell / 2,
+    } as unknown as MouseEvent);
+    expect(state._tooltip?.bucket).toBe(state._buckets[0]);
+    expect(state._tooltip?.x).toBe(width - 220);
+  });
+
+  it.each([{ days: 1, dpr: 64 }, { days: 60, dpr: 8 }, { days: 800, dpr: 1 }])(
+    "preserves the logical grid when limiting the backing store for $days days at DPR $dpr", ({ days, dpr }) => {
+      vi.stubGlobal("window", { devicePixelRatio: dpr });
+      const card = cardFixture();
+      const state = inside(card);
+      const { ctx, canvas } = canvasFixture(card, 3840);
+      state._normalized.axes.show = false;
+      state._buckets = Array.from({ length: days }, (_, day) => ({
+        ...result(day).buckets[0]!, start: new Date(2026, 0, 1 + day),
+      }));
+      state._drawHeatmap();
+      const { height } = state._renderLayout!;
+      const width = parseFloat((canvas.style as CSSStyleDeclaration).width);
+      expect(canvas.height).toBeLessThanOrEqual(16384);
+      expect(canvas.width).toBeLessThanOrEqual(16384);
+      expect(canvas.width * canvas.height).toBeLessThanOrEqual(16_777_216);
+      expect(canvas.width).toBeGreaterThan(0);
+      expect(canvas.height).toBeGreaterThan(0);
+      expect(ctx.setTransform).toHaveBeenLastCalledWith(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
+      expect(ctx.fillRect).toHaveBeenCalledTimes(days);
+    },
+  );
+
+  it("clears tooltips in both gaps and keeps them within narrow canvases", () => {
+    const card = cardFixture();
+    const state = inside(card);
+    canvasFixture(card, 190);
+    state._buckets.push({ ...result(1).buckets[0]!, start: new Date(2026, 0, 2) });
+    state._drawHeatmap();
+    const { gridX, gridY, cell, gap, height } = state._renderLayout!;
+    expect(gap).toBeGreaterThan(0);
+    const move = (x: number, y: number) => state._handleCanvasMove({
+      currentTarget: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 190, height }) },
+      clientX: gridX + x, clientY: gridY + y,
+    } as unknown as MouseEvent);
+    for (const [x, y] of [[cell, 1], [1, cell]] as const) {
+      move(1, 1);
+      expect(state._tooltip?.x).toBe(0);
+      move(x, y);
+      expect(state._tooltip).toBeUndefined();
+    }
+    move(cell + gap, 1);
+    expect(state._tooltip?.bucket).toBe(state._buckets[1]);
+  });
+
   it("retains distinct narrow fall-back cells and offset-disambiguated hover targets", () => {
     withTimeZone("America/New_York", () => {
       const card = cardFixture();
@@ -884,7 +996,42 @@ describe("card geometry and resize lifecycle", () => {
       clientX: 10 + logicalX * factor, clientY: 20 + logicalY * factor,
     } as unknown as MouseEvent);
     expect(state._tooltip?.bucket).toBe(state._buckets[20]);
-    expect(state._tooltip?.x).toBe(Math.min(logicalX * factor + 12, layout.width * factor - 160));
+    expect(state._tooltip?.x).toBe(Math.max(0, Math.min(logicalX * factor + 12, layout.width * factor - 220)));
+  });
+
+  it("places daily tooltips relative to the canvas wrapper width when the canvas shrinks tightly", () => {
+    const card = cardFixture();
+    const state = inside(card);
+    const { wrap } = canvasFixture(card, 640);
+    state._normalized = normalizeConfig({
+      entity: "sensor.a",
+      range: { start: "2026-05-04", end: "2026-05-11" },
+      bucket: { interval: "day" },
+    });
+    const windows = generateBucketWindows(calculateRange(state._normalized.range), "day");
+    state._buckets = windows.map((window, index) => ({ ...result(index).buckets[0]!, ...window }));
+    state._scale = buildScale(state._buckets, state._normalized.scale);
+    state._drawHeatmap();
+    const layout = state._renderLayout!;
+    expect(layout.canvasWidth).toBeLessThan(300);
+    const pointerX = layout.gridX + 6 * (layout.cell + layout.gap) + layout.cell / 2;
+    const pointerY = layout.gridY + layout.cell / 2;
+    state._handleCanvasMove({
+      currentTarget: {
+        parentElement: wrap,
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: layout.canvasWidth, height: layout.height }),
+      },
+      clientX: pointerX,
+      clientY: pointerY,
+    } as unknown as MouseEvent);
+    expect(state._tooltip?.bucket).toBe(state._buckets[6]);
+    expect(state._tooltip?.x).toBe(pointerX + 12);
+  });
+
+  it("keeps bounded canvas clipping separate from the tooltip container", () => {
+    const styles = String(UniversalHeatmapCard.styles);
+    expect(styles).toMatch(/\.grid-bound\s+\.canvas-wrap\s*\{[^}]*overflow:\s*visible/);
+    expect(styles).toMatch(/\.grid-bound\s+\.canvas-clip\s*\{[^}]*overflow:\s*hidden/);
   });
 });
 

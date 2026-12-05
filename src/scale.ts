@@ -119,9 +119,10 @@ export function formatValue(value: number | null, scale: ScaleModel, locale?: st
 
   const absolute = Math.abs(value);
   const maximumFractionDigits = absolute >= 100 ? 0 : absolute >= 10 ? 1 : 2;
+  const normalized = absolute < 0.5 * 10 ** -maximumFractionDigits ? 0 : value;
   const formatted = numberFormat(locale, {
     maximumFractionDigits,
-  }).format(value);
+  }).format(normalized);
 
   return scale.unit ? `${formatted} ${scale.unit}` : formatted;
 }
@@ -191,24 +192,18 @@ function normalizeStops(
   invert: boolean,
 ): ColorStop[] {
   const useRelativeStops = stops.every((stop) => stop.value >= 0 && stop.value <= 1);
-  const normalized = stops.map((stop) => {
+  return stops.map((stop) => {
     if (useRelativeStops) {
-      return { ...stop, value: valueAtPosition(min, max, stop.value) };
+      const fraction = invert ? 1 - stop.value : stop.value;
+      return { ...stop, value: valueAtPosition(min, max, fraction) };
     }
-
-    return stop;
-  });
-
-  const sorted = normalized.sort((a, b) => a.value - b.value);
-  if (!invert) {
-    return sorted;
-  }
-
-  const colors = sorted.map((stop) => stop.color).reverse();
-  return sorted.map((stop, index) => ({
-    ...stop,
-    color: colors[index] ?? stop.color,
-  }));
+    if (!invert) return stop;
+    // Subtract from the nearer endpoint first to avoid overflowing min + max.
+    const value = stop.value - min < max - stop.value
+      ? max - (stop.value - min)
+      : min + (max - stop.value);
+    return { ...stop, value };
+  }).sort((a, b) => a.value - b.value);
 }
 
 function calculateDataRange(

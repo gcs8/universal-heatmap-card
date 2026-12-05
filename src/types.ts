@@ -240,6 +240,8 @@ export interface ScaleModel {
 }
 
 export interface HeatmapRenderLayout {
+  /** Logical drawing width, excluding unused space in the container. */
+  canvasWidth: number;
   cols: number;
   rows: number;
   cell: number;

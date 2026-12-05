@@ -34,7 +34,7 @@ var e = globalThis, t = e.ShadowRoot && (e.ShadyCSS === void 0 || e.ShadyCSS.nat
 	let t = "";
 	for (let n of e.cssRules) t += n.cssText;
 	return a(t);
-})(e) : e, { is: l, defineProperty: u, getOwnPropertyDescriptor: d, getOwnPropertyNames: f, getOwnPropertySymbols: p, getPrototypeOf: m } = Object, h = globalThis, ee = h.trustedTypes, te = ee ? ee.emptyScript : "", ne = h.reactiveElementPolyfillSupport, g = (e, t) => e, re = {
+})(e) : e, { is: l, defineProperty: u, getOwnPropertyDescriptor: d, getOwnPropertyNames: f, getOwnPropertySymbols: p, getPrototypeOf: ee } = Object, m = globalThis, h = m.trustedTypes, te = h ? h.emptyScript : "", ne = m.reactiveElementPolyfillSupport, g = (e, t) => e, re = {
 	toAttribute(e, t) {
 		/**
 		* @license
@@ -76,7 +76,7 @@ var e = globalThis, t = e.ShadowRoot && (e.ShadyCSS === void 0 || e.ShadyCSS.nat
 	useDefault: !1,
 	hasChanged: ie
 };
-Symbol.metadata ??= Symbol("metadata"), h.litPropertyMetadata ??= /* @__PURE__ */ new WeakMap();
+Symbol.metadata ??= Symbol("metadata"), m.litPropertyMetadata ??= /* @__PURE__ */ new WeakMap();
 var _ = class extends HTMLElement {
 	static addInitializer(e) {
 		this._$Ei(), (this.l ??= []).push(e);
@@ -114,7 +114,7 @@ var _ = class extends HTMLElement {
 	}
 	static _$Ei() {
 		if (this.hasOwnProperty(g("elementProperties"))) return;
-		let e = m(this);
+		let e = ee(this);
 		e.finalize(), e.l !== void 0 && (this.l = [...e.l]), this.elementProperties = new Map(e.elementProperties);
 	}
 	static finalize() {
@@ -261,7 +261,7 @@ var _ = class extends HTMLElement {
 	updated(e) {}
 	firstUpdated(e) {}
 };
-_.elementStyles = [], _.shadowRootOptions = { mode: "open" }, _[g("elementProperties")] = /* @__PURE__ */ new Map(), _[g("finalized")] = /* @__PURE__ */ new Map(), ne?.({ ReactiveElement: _ }), (h.reactiveElementVersions ??= []).push("2.1.2");
+_.elementStyles = [], _.shadowRootOptions = { mode: "open" }, _[g("elementProperties")] = /* @__PURE__ */ new Map(), _[g("finalized")] = /* @__PURE__ */ new Map(), ne?.({ ReactiveElement: _ }), (m.reactiveElementVersions ??= []).push("2.1.2");
 // node_modules/lit-html/lit-html.js
 /**
 * @license
@@ -978,8 +978,8 @@ function Qe(e, t = 18) {
 }
 function F(e, t, n) {
 	if (e === null || !Number.isFinite(e)) return "missing";
-	let r = Math.abs(e), i = qe(n, { maximumFractionDigits: r >= 100 ? 0 : r >= 10 ? 1 : 2 }).format(e);
-	return t.unit ? `${i} ${t.unit}` : i;
+	let r = Math.abs(e), i = r >= 100 ? 0 : r >= 10 ? 1 : 2, a = r < .5 * 10 ** -i ? 0 : e, o = qe(n, { maximumFractionDigits: i }).format(a);
+	return t.unit ? `${o} ${t.unit}` : o;
 }
 function $e(e, t, n) {
 	let r = typeof e.min == "number", i = typeof e.max == "number", a = r ? e.min : t, o = i ? e.max : n;
@@ -1005,16 +1005,22 @@ function et(e, t) {
 	};
 }
 function tt(e, t, n, r) {
-	let i = e.every((e) => e.value >= 0 && e.value <= 1), a = e.map((e) => i ? {
-		...e,
-		value: ot(t, n, e.value)
-	} : e).sort((e, t) => e.value - t.value);
-	if (!r) return a;
-	let o = a.map((e) => e.color).reverse();
-	return a.map((e, t) => ({
-		...e,
-		color: o[t] ?? e.color
-	}));
+	let i = e.every((e) => e.value >= 0 && e.value <= 1);
+	return e.map((e) => {
+		if (i) {
+			let i = r ? 1 - e.value : e.value;
+			return {
+				...e,
+				value: ot(t, n, i)
+			};
+		}
+		if (!r) return e;
+		let a = e.value - t < n - e.value ? n - (e.value - t) : t + (n - e.value);
+		return {
+			...e,
+			value: a
+		};
+	}).sort((e, t) => e.value - t.value);
 }
 function nt(e, t) {
 	if (e.length === 0) return {
@@ -1383,12 +1389,10 @@ function Ht(e, t = /* @__PURE__ */ new Date()) {
 }
 // src/cell-values.ts
 function Ut(e) {
-	return e < 9 ? 0 : e < 14 ? Math.max(6, Math.min(8, Math.floor(e * .72))) : Math.max(9, Math.min(13, Math.floor(e * .48)));
+	return !Number.isFinite(e) || e < 9 ? 0 : e < 14 ? Math.max(6, Math.min(8, Math.floor(e * .72))) : Math.max(9, Math.min(13, Math.floor(e * .48)));
 }
 function Wt(e, t) {
-	if (t < 14) return 0;
-	let n = e < 1 ? 2 : +(e < 20);
-	return t < 18 ? Math.min(n, 0) : n;
+	return !Number.isFinite(t) || t < 18 ? 0 : e < 1 ? 2 : +(e < 20);
 }
 // src/data/buckets.ts
 var Gt = 36e5, Kt = [
@@ -1908,22 +1912,22 @@ function dn() {
 		}
 	};
 }
-function $(e) {
-	return fn(e).map((e) => typeof e == "string" ? e : e.entity).filter((e) => typeof e == "string" && e.length > 0);
-}
 function fn(e) {
+	return pn(e).map((e) => typeof e == "string" ? e : e.entity).filter((e) => typeof e == "string" && e.length > 0);
+}
+function pn(e) {
 	return (e.entities?.length ? e.entities : e.entity ? [e.entity] : []).map((e) => typeof e == "string" ? e : { ...e });
 }
-function pn(e, t) {
+function mn(e, t) {
 	let n = /* @__PURE__ */ new Map();
-	for (let t of fn(e)) {
+	for (let t of pn(e)) {
 		let e = typeof t == "string" ? t : t.entity;
 		e && n.set(e, typeof t == "string" ? t : { ...t });
 	}
 	return t.map((e) => n.get(e) ?? e);
 }
-function mn(e, t, n) {
-	let r = $(e), i = n.trim(), a = pn(e, r).map((e) => {
+function hn(e, t, n) {
+	let r = fn(e), i = n.trim(), a = mn(e, r).map((e) => {
 		let n = typeof e == "string" ? e : e.entity;
 		if (n !== t) return e;
 		let r = typeof e == "string" ? { entity: n } : { ...e };
@@ -1934,14 +1938,16 @@ function mn(e, t, n) {
 	};
 	return delete o.entity, o;
 }
-var hn = 12, gn = 560, _n = 3, vn = 2, yn = 22, bn = 28, xn = 58, Sn = 120, Cn = 18, wn = 864e5, Tn = 36e5, En = 5e4;
-function Dn(e, t, n = qn(t, Math.max(1, e.length))) {
-	let r = Math.max(1, Math.floor(n)), i = [];
+var gn = 12, _n = 560, vn = 3, yn = 2, bn = 22, xn = 28, Sn = 58, Cn = 120, wn = 18, Tn = 864e5, En = 36e5, Dn = 5e4;
+function On(e, t, n = $(t, Math.max(1, e.length))) {
+	let r = Jn(n), i = [];
 	if (t === "day" || t === "month") {
 		let n = -1, a = -1, o = NaN;
 		return e.forEach((e, s) => {
-			let c = e.start, l = t === "day" ? (c.getDay() + 6) % 7 : c.getMonth(), u = Math.min(r - 1, Math.max(0, l)), d = c.getFullYear();
-			(t === "day" ? s === 0 || u <= a : s === 0 || d !== o) && (n += 1), a = u, o = d, i.push({
+			let c = e.start;
+			if (!Number.isFinite(c.getTime())) return;
+			let l = t === "day" ? (c.getDay() + 6) % 7 : c.getMonth(), u = Math.min(r - 1, Math.max(0, l)), d = c.getFullYear();
+			(t === "day" ? n < 0 || u <= a : n < 0 || d !== o) && (n += 1), a = u, o = d, i.push({
 				index: s,
 				row: n,
 				col: u,
@@ -1977,7 +1983,9 @@ function Dn(e, t, n = qn(t, Math.max(1, e.length))) {
 	}
 	let a = /* @__PURE__ */ new Map(), o = -1, s = "";
 	e.forEach((e, t) => {
-		let n = e.start, c = `${n.getFullYear()}-${n.getMonth()}-${n.getDate()}`;
+		let n = e.start;
+		if (!Number.isFinite(n.getTime())) return;
+		let c = `${n.getFullYear()}-${n.getMonth()}-${n.getDate()}`;
 		c !== s && (s = c, o += 1);
 		let l = Math.min(r - 1, Math.max(0, n.getHours())), u = o * r + l, d = a.get(u) ?? 0;
 		a.set(u, d + 1), i.push({
@@ -1995,80 +2003,112 @@ function Dn(e, t, n = qn(t, Math.max(1, e.length))) {
 		cells: i
 	};
 }
-function On(e) {
-	let t = -e.getTimezoneOffset(), n = t < 0 ? "-" : "+", r = Math.abs(t);
+function kn(e) {
+	let t = -e.getTimezoneOffset();
+	if (!Number.isFinite(t)) return "";
+	let n = t < 0 ? "-" : "+", r = Math.abs(t);
 	return `UTC${n}${String(Math.floor(r / 60)).padStart(2, "0")}:${String(r % 60).padStart(2, "0")}`;
 }
-function kn(e) {
-	let t = Math.max(1, Math.floor(e));
+function An(e) {
+	let t = Jn(e);
 	return t * 56 + Math.max(0, t - 1) * 8;
 }
-function An(e) {
+function jn(e) {
 	return !Number.isFinite(e) || e <= 0 ? 4 : Math.ceil((e + 8) / 64);
 }
-function jn(e, t = {}, n = /* @__PURE__ */ new Date()) {
-	return Jn(An(Nn(e, t, n)), 4, hn);
-}
 function Mn(e, t = {}, n = /* @__PURE__ */ new Date()) {
-	return Math.max(1, Math.ceil(Nn(e, t, n) / 50));
+	return Yn(jn(Pn(e, t, n)), 4, gn);
 }
 function Nn(e, t = {}, n = /* @__PURE__ */ new Date()) {
-	let r = t.emptyGrid ? 0 : Fn(e, gn, n);
-	return Pn(e, t) + r;
+	return Math.max(1, Math.ceil(Pn(e, t, n) / 50));
 }
-function Pn(e, t = {}) {
+function Pn(e, t = {}, n = /* @__PURE__ */ new Date()) {
+	let r = t.emptyGrid ? 0 : In(e, _n, n);
+	return Fn(e, t) + r;
+}
+function Fn(e, t = {}) {
 	let n = 58;
-	return n += 16, e.entities.length > 1 && (n += Kn(e)), (t.loading || t.warning || t.error) && (n += 33), t.emptyGrid || (e.axes.show_key && (n += 24), n += 25, e.legend.show && (n += 25)), n;
+	return n += 16, e.entities.length > 1 && (n += qn(e)), (t.loading || t.warning || t.error) && (n += 33), t.emptyGrid || (e.axes.show_key && (n += 24), n += 25, e.legend.show && (n += 25)), n;
 }
-function Fn(e, t = gn, n = /* @__PURE__ */ new Date()) {
-	let r = Ht(e, n);
-	if (r > e.data.max_cells) return 0;
-	let i = Math.max(1, r), a = qn(e.bucket.interval, i), o = Rn(e, n), { cell: s, gap: c } = Ln({
+function In(e, t = _n, n = /* @__PURE__ */ new Date()) {
+	if (Ht(e, n) > e.data.max_cells) return 0;
+	let { rows: r, cols: i } = zn(e, n), { cell: a, gap: o } = Rn({
 		width: t,
-		cols: a,
+		cols: i,
 		interval: e.bucket.interval,
-		labelWidth: e.axes.show && e.axes.y_labels ? Wn(e.bucket.interval) : 0,
+		labelWidth: e.axes.show && e.axes.y_labels ? Gn(e.bucket.interval) : 0,
 		reserveValues: e.tiles.show_values || e.tiles.show_value_toggle
 	});
-	return (e.axes.show && e.axes.x_labels ? Cn : 0) + o * s + Math.max(0, o - 1) * c;
-}
-function In(e) {
-	return Math.max(48, Math.floor(e));
+	return (e.axes.show && e.axes.x_labels ? wn : 0) + r * a + Math.max(0, r - 1) * o;
 }
 function Ln(e) {
-	let { cols: t, interval: n } = e, r = In(e.width), i = Math.floor(Math.max(0, r - e.labelWidth) / t), a = Math.min(Gn(n), Math.floor(i / 3), Math.floor(Math.max(0, r - t) / Math.max(1, t - 1))), o = Math.max(0, t - 1) * a, s = Math.min(e.labelWidth, Math.max(0, r - t - o)), c = e.reserveValues ? bn : yn;
+	return Math.max(48, Jn(e));
+}
+function Rn(e) {
+	let { interval: t } = e, n = Jn(e.cols), r = Number.isFinite(e.labelWidth) ? Math.max(0, e.labelWidth) : 0, i = Ln(e.width), a = Math.floor(Math.max(0, i - r) / n), o = Math.min(Kn(t), Math.floor(a / 3), Math.floor(Math.max(0, i - n) / Math.max(1, n - 1))), s = Math.max(0, n - 1) * o, c = Math.min(r, Math.max(0, i - n - s)), l = e.reserveValues ? xn : bn;
 	return {
-		width: r,
-		cell: Math.max(1, Math.min(c, Math.floor((r - s - o) / t))),
-		gap: a,
-		labelWidth: s
+		width: i,
+		cell: Math.max(1, Math.min(l, Math.floor((i - c - s) / n))),
+		gap: o,
+		labelWidth: c
 	};
 }
-function Rn(e, t) {
-	let n = Math.max(1, Ht(e, t)), r = qn(e.bucket.interval, n);
-	switch (e.bucket.interval) {
-		case "hour": return Vn(K(e.range, t));
-		case "day": return zn(K(e.range, t));
-		case "month": return Bn(K(e.range, t));
-		default: return Math.ceil(n / r);
+function zn(e, t) {
+	let n = K(e.range, t), r = e.bucket.interval, i = $(r, 1);
+	switch (r) {
+		case "hour": return {
+			rows: Hn(n),
+			cols: i
+		};
+		case "day": return {
+			rows: Bn(n),
+			cols: i
+		};
+		case "month": return {
+			rows: Vn(n),
+			cols: i
+		};
+		case "week": {
+			let e = Bn(n), t = $(r, e);
+			return {
+				rows: Math.ceil(e / t),
+				cols: t
+			};
+		}
+		case "5minute": {
+			let e = 3e5, t = (n.start.getTime() - Yt(n.start, r).getTime()) % e, a = Math.ceil((n.end.getTime() - n.start.getTime() + t) / e);
+			return {
+				rows: Math.ceil(a / i),
+				cols: i
+			};
+		}
+		default: {
+			let n = Math.max(1, Ht(e, t)), i = $(r, n);
+			return {
+				rows: Math.ceil(n / i),
+				cols: i
+			};
+		}
 	}
 }
-function zn(e) {
-	let t = Hn(e.start), n = Hn(/* @__PURE__ */ new Date(e.end.getTime() - 1)), r = Un(t), i = Un(n);
-	return Math.max(1, Math.floor((i - r) / (7 * wn)) + 1);
-}
 function Bn(e) {
+	if (!(e.start < e.end)) return 1;
+	let t = Un(e.start), n = Un(/* @__PURE__ */ new Date(e.end.getTime() - 1)), r = Wn(t), i = Wn(n);
+	return Math.max(1, Math.floor((i - r) / (7 * Tn)) + 1);
+}
+function Vn(e) {
+	if (!(e.start < e.end)) return 1;
 	let t = e.start.getFullYear(), n = (/* @__PURE__ */ new Date(e.end.getTime() - 1)).getFullYear();
 	return Math.max(1, n - t + 1);
 }
-function Vn(e) {
-	let t = e.start, n = /* @__PURE__ */ new Date(e.end.getTime() - 1), r = Hn(t), i = Hn(n), a = Math.max(1, Math.floor((i - r) / wn) + 1);
-	if (Math.ceil((e.end.getTime() - e.start.getTime()) / Tn) + 1 > En) return a;
+function Hn(e) {
+	let t = e.start, n = /* @__PURE__ */ new Date(e.end.getTime() - 1), r = Un(t), i = Un(n), a = Math.max(1, Math.floor((i - r) / Tn) + 1);
+	if (Math.ceil((e.end.getTime() - e.start.getTime()) / En) + 1 > Dn) return a;
 	let o = new Date(e.start);
 	o.setMilliseconds(0), o.setSeconds(0), o.setMinutes(0);
 	let s = "", c = 0;
 	for (; o < e.end;) {
-		let t = o.getTime() + Tn;
+		let t = o.getTime() + En;
 		if (t > e.start.getTime()) {
 			let e = `${o.getFullYear()}-${o.getMonth()}-${o.getDate()}`;
 			e !== s && (s = e, c += 1);
@@ -2077,20 +2117,20 @@ function Vn(e) {
 	}
 	return Math.max(1, c);
 }
-function Hn(e) {
+function Un(e) {
 	let t = /* @__PURE__ */ new Date(0);
 	return t.setUTCFullYear(e.getFullYear(), e.getMonth(), e.getDate()), t.setUTCHours(0, 0, 0, 0), t.getTime();
 }
-function Un(e) {
-	return e - (new Date(e).getUTCDay() + 6) % 7 * wn;
-}
 function Wn(e) {
-	return e === "5minute" ? Sn : xn;
+	return e - (new Date(e).getUTCDay() + 6) % 7 * Tn;
 }
 function Gn(e) {
-	return e === "5minute" ? vn : _n;
+	return e === "5minute" ? Cn : Sn;
 }
 function Kn(e) {
+	return e === "5minute" ? yn : vn;
+}
+function qn(e) {
 	switch (e.navigation.mode) {
 		case "dots": return 24;
 		case "tabs": {
@@ -2100,14 +2140,17 @@ function Kn(e) {
 		default: return 42;
 	}
 }
-function qn(e, t) {
-	return e === "hour" ? 24 : e === "5minute" ? 48 : e === "day" ? 7 : e === "month" ? 12 : Math.min(12, Math.ceil(Math.sqrt(t * 1.8)));
+function $(e, t) {
+	return e === "hour" ? 24 : e === "5minute" ? 48 : e === "day" ? 7 : e === "month" ? 12 : !Number.isFinite(t) || t <= 0 ? 1 : Math.min(12, Math.ceil(Math.sqrt(t * 1.8)));
 }
-function Jn(e, t, n) {
+function Jn(e) {
+	return Number.isFinite(e) ? Math.max(1, Math.floor(e)) : 1;
+}
+function Yn(e, t, n) {
 	return Math.max(t, Math.min(n, e));
 }
 // src/time-labels.ts
-function Yn(e, t, n) {
+function Xn(e, t, n) {
 	return Number.isNaN(e.getTime()) ? "" : N(n, {
 		calendar: "gregory",
 		month: "short",
@@ -2117,7 +2160,7 @@ function Yn(e, t, n) {
 		minute: t === "5minute" ? "2-digit" : void 0
 	}).format(e);
 }
-function Xn(e, t, n) {
+function Zn(e, t, n) {
 	return Number.isNaN(e.getTime()) ? "" : N(n, {
 		...t === "month" ? { year: "2-digit" } : t === "5minute" ? {
 			month: "short",
@@ -2131,7 +2174,7 @@ function Xn(e, t, n) {
 		calendar: "gregory"
 	}).format(e);
 }
-function Zn(e) {
+function Qn(e) {
 	switch (e) {
 		case "5minute": return {
 			x: "elapsed time within each 4-hour row",
@@ -2159,7 +2202,7 @@ function Zn(e) {
 		};
 	}
 }
-function Qn() {
+function $n() {
 	let e = [
 		0,
 		12,
@@ -2169,11 +2212,11 @@ function Qn() {
 	];
 	return e.map((t, n) => ({
 		col: t,
-		label: tr(t * 5),
+		label: nr(t * 5),
 		align: n === 0 ? "left" : n === e.length - 1 ? "right" : "center"
 	}));
 }
-function $n(e) {
+function er(e) {
 	let t = N(e, { weekday: "short" });
 	return Array.from({ length: 7 }, (e, n) => ({
 		col: n,
@@ -2181,7 +2224,7 @@ function $n(e) {
 		align: "center"
 	}));
 }
-function er(e) {
+function tr(e) {
 	let t = N(e, {
 		month: "short",
 		calendar: "gregory"
@@ -2198,17 +2241,17 @@ function er(e) {
 		align: r === 0 ? "left" : r === n.length - 1 ? "right" : "center"
 	}));
 }
-function tr(e) {
+function nr(e) {
 	if (e === 0) return "0h";
 	let t = Math.floor(e / 60), n = e % 60;
 	return `+${t}h${n === 0 ? "" : `${n}m`}`;
 }
 // src/card.ts
-var nr = `${dt}-editor`, rr = 64, ir = 6e4, ar = class extends Error {
+var rr = `${dt}-editor`, ir = 64, ar = 6e4, or = 16384, sr = 16777216, cr = 220, lr = class extends Error {
 	constructor() {
 		super("Stale heatmap load skipped.");
 	}
-}, or = class extends j {
+}, ur = class extends j {
 	constructor(...e) {
 		super(...e), this._activeIndex = 0, this._buckets = [], this._loading = !1, this._cache = /* @__PURE__ */ new Map(), this._warningBackoff = /* @__PURE__ */ new Map(), this._debug = !1, this._disconnected = !1, this._deferredLoadPending = !1, this._visibleForLoad = globalThis.IntersectionObserver === void 0, this._loadSeq = 0, this._drawPendingForWidth = !1, this._cellFormatCache = /* @__PURE__ */ new Map();
 	}
@@ -2267,7 +2310,7 @@ var nr = `${dt}-editor`, rr = 64, ir = 6e4, ar = class extends Error {
 		};
 	}
 	static getConfigElement() {
-		return document.createElement(nr);
+		return document.createElement(rr);
 	}
 	static getConfigForm() {
 		return dn();
@@ -2310,15 +2353,17 @@ var nr = `${dt}-editor`, rr = 64, ir = 6e4, ar = class extends Error {
           ${this._warning ? T`<div class="status warning" ?data-empty-grid=${i} role="status" title=${this._warning}>${this._warning}</div>` : D}
           ${!i && this._normalized.axes.show_key ? this._renderAxisKey() : D}
           <div class="canvas-wrap" ?hidden=${i}>
-            <canvas
-              role="img"
-              tabindex="0"
-              aria-label=${this._heatmapDescription(n)}
-              @mousemove=${this._handleCanvasMove}
-              @mouseleave=${this._clearTooltip}
-              @keydown=${this._handleCanvasKeyDown}
-              @click=${this._handleCanvasClick}
-            ></canvas>
+            <div class="canvas-clip">
+              <canvas
+                role="img"
+                tabindex="0"
+                aria-label=${this._heatmapDescription(n)}
+                @mousemove=${this._handleCanvasMove}
+                @mouseleave=${this._clearTooltip}
+                @keydown=${this._handleCanvasKeyDown}
+                @click=${this._handleCanvasClick}
+              ></canvas>
+            </div>
             ${this._tooltip && this._normalized.tooltip.show ? T`<div
                   class="tooltip"
                   style=${`left:${this._tooltip.x}px;top:${this._tooltip.y}px`}
@@ -2337,7 +2382,7 @@ var nr = `${dt}-editor`, rr = 64, ir = 6e4, ar = class extends Error {
 		if (!e || e.entities.length <= 1) return D;
 		if (e.navigation.mode === "dropdown") return T`
         <div class="nav">
-          <select aria-label="Select entity" @change=${this._handleSelectChange}>
+          <select aria-label="Select entity" .value=${String(this._activeIndex)} @change=${this._handleSelectChange}>
             ${e.entities.map((e, t) => T`
                 <option value=${t} ?selected=${t === this._activeIndex}>
                   ${e.name}
@@ -2389,11 +2434,11 @@ var nr = `${dt}-editor`, rr = 64, ir = 6e4, ar = class extends Error {
 	}
 	_estimatedGridRows() {
 		let e = this._normalized;
-		return e ? jn(e, this._layoutState(), /* @__PURE__ */ new Date()) : 6;
+		return e ? Mn(e, this._layoutState(), /* @__PURE__ */ new Date()) : 6;
 	}
 	_estimatedMasonryRows() {
 		let e = this._normalized;
-		return e ? Mn(e, this._layoutState(), /* @__PURE__ */ new Date()) : 6;
+		return e ? Nn(e, this._layoutState(), /* @__PURE__ */ new Date()) : 6;
 	}
 	_hasEmptyWarning() {
 		return !!this._warning && this._buckets.length === 0;
@@ -2489,7 +2534,7 @@ var nr = `${dt}-editor`, rr = 64, ir = 6e4, ar = class extends Error {
 		});
 		try {
 			let i = await yt(async () => {
-				if (o !== this._loadSeq) throw new ar();
+				if (o !== this._loadSeq) throw new lr();
 				return on(t, e, n);
 			}, {
 				maxConcurrent: e.data.max_concurrent_requests,
@@ -2512,15 +2557,15 @@ var nr = `${dt}-editor`, rr = 64, ir = 6e4, ar = class extends Error {
 				result: i,
 				scale: u,
 				loadedAt: Date.now()
-			}), this._cache.size > rr && this._cache.delete(this._cache.keys().next().value);
+			}), this._cache.size > ir && this._cache.delete(this._cache.keys().next().value);
 			else {
-				let t = Date.now(), n = e.data.refresh_interval * 1e3, a = n > 0 ? Math.min(n, ir) : ir;
+				let t = Date.now(), n = e.data.refresh_interval * 1e3, a = n > 0 ? Math.min(n, ar) : ar;
 				this._warningBackoff.delete(r), this._warningBackoff.set(r, {
 					result: i,
 					scale: u,
 					loadedAt: t,
 					retryAfter: t + a
-				}), this._warningBackoff.size > rr && this._warningBackoff.delete(this._warningBackoff.keys().next().value);
+				}), this._warningBackoff.size > ir && this._warningBackoff.delete(this._warningBackoff.keys().next().value);
 			}
 			this._buckets = i.buckets, this._scale = u, this._displayedSeriesKey = r, this._warning = i.warning, Q(this._debug, "load complete", {
 				entity: n.entity,
@@ -2534,7 +2579,7 @@ var nr = `${dt}-editor`, rr = 64, ir = 6e4, ar = class extends Error {
 				warning: i.warning
 			});
 		} catch (e) {
-			if (e instanceof ar) {
+			if (e instanceof lr) {
 				Q(this._debug, "stale queued load skipped", { entity: n.entity });
 				return;
 			}
@@ -2577,7 +2622,7 @@ var nr = `${dt}-editor`, rr = 64, ir = 6e4, ar = class extends Error {
 		this._resizeObserver?.disconnect(), globalThis.ResizeObserver !== void 0 && (this._resizeObserver = new ResizeObserver(() => {
 			let e = this.renderRoot?.querySelector(".canvas-wrap");
 			if (!e || e.clientWidth <= 0) return;
-			let t = In(e.clientWidth);
+			let t = Ln(e.clientWidth);
 			(this._drawPendingForWidth || this._renderLayout && t !== this._renderLayout.width) && this._drawHeatmap();
 		}), this._resizeObserver.observe(this));
 	}
@@ -2619,8 +2664,8 @@ var nr = `${dt}-editor`, rr = 64, ir = 6e4, ar = class extends Error {
 			return;
 		}
 		this._drawPendingForWidth = !1;
-		let i = In(r), a = this._boundedCanvasHeight(), o = this._calculateLayout(i, a), s = window.devicePixelRatio || 1;
-		e.width = Math.floor(o.width * s), e.height = Math.floor(o.height * s), e.style.height = `${o.height}px`, e.style.width = `${o.width}px`, t.setTransform(s, 0, 0, s, 0, 0), t.clearRect(0, 0, o.width, o.height), this._drawAxes(t, o);
+		let i = Ln(r), a = this._boundedCanvasHeight(), o = this._calculateLayout(i, a), { canvasWidth: s, height: c } = o, l = window.devicePixelRatio, u = Math.min(Number.isFinite(l) && l > 0 ? l : 1, or / Math.max(s, c), Math.sqrt(sr / (s * c))), d = Math.max(1, Math.floor(s * u)), f = Math.max(1, Math.floor(c * u));
+		e.height > f && (e.height = f), e.width !== d && (e.width = d), e.height !== f && (e.height = f), e.style.height = `${c}px`, e.style.width = `${s}px`, t.setTransform(d / s, 0, 0, f / c, 0, 0), t.clearRect(0, 0, s, c), this._drawAxes(t, o);
 		for (let e of this._placement?.cells ?? []) {
 			let n = this._buckets[e.index];
 			if (!n) continue;
@@ -2644,28 +2689,29 @@ var nr = `${dt}-editor`, rr = 64, ir = 6e4, ar = class extends Error {
 		});
 	}
 	_calculateLayout(e, t) {
-		let n = this._normalized?.bucket.interval ?? "day", r = qn(n, Math.max(1, this._buckets.length)), i = Dn(this._buckets, n, r);
+		let n = this._normalized?.bucket.interval ?? "day", r = $(n, Math.max(1, this._buckets.length)), i = On(this._buckets, n, r);
 		this._placement = i;
-		let a = Ln({
+		let a = Rn({
 			width: e,
 			cols: r,
 			interval: n,
-			labelWidth: this._shouldShowRowLabels() ? Wn(n) : 0,
+			labelWidth: this._shouldShowRowLabels() ? Gn(n) : 0,
 			reserveValues: this._shouldReserveForTileValues()
-		}), { gap: o, labelWidth: s } = a, c = this._shouldShowXAxisLabels() ? 18 : 0, l = i.rows, u = a.cell;
-		if (typeof t == "number") {
-			let e = Math.max(0, t - c), n = Math.floor((e - Math.max(0, l - 1) * o) / l);
-			Number.isFinite(n) && n >= 7 && (u = Math.min(u, n));
+		}), { labelWidth: o } = a, s = a.gap, c = this._shouldShowXAxisLabels() ? 18 : 0, l = i.rows, u = a.cell;
+		if (t !== void 0 && Number.isFinite(t)) {
+			let e = Math.max(0, t - c);
+			s = Math.min(s, Math.floor(e / (4 * l - 1))), u = Math.max(1, Math.min(u, Math.floor((e - (l - 1) * s) / l)));
 		}
-		let d = r * u + Math.max(0, r - 1) * o, f = l * u + Math.max(0, l - 1) * o, p = c + f;
+		let d = r * u + Math.max(0, r - 1) * s, f = l * u + Math.max(0, l - 1) * s, p = c + f, ee = Math.max(8, r - 1);
 		return {
+			canvasWidth: Math.min(a.width, o + d + ee),
 			cols: r,
 			rows: l,
 			cell: u,
-			gap: o,
+			gap: s,
 			width: a.width,
 			height: p,
-			gridX: s,
+			gridX: o,
 			gridY: c,
 			gridWidth: d,
 			gridHeight: f
@@ -2706,9 +2752,7 @@ var nr = `${dt}-editor`, rr = 64, ir = 6e4, ar = class extends Error {
 		let e = this._config?.grid_options?.rows;
 		if (typeof e != "number" || !Number.isFinite(e) || e <= 0) return;
 		let t = this._normalized;
-		if (!t) return;
-		let n = kn(e) - Pn(t, this._layoutState());
-		if (!(n <= 0)) return Math.max(120, n);
+		if (t) return Math.max(0, An(e) - Fn(t, this._layoutState()));
 	}
 	_shouldBoundToGrid() {
 		let e = this._normalized?.layout.bound_to_grid ?? "auto";
@@ -2738,27 +2782,32 @@ var nr = `${dt}-editor`, rr = 64, ir = 6e4, ar = class extends Error {
 	}
 	_handleCanvasMove(e) {
 		if (!this._renderLayout || !this._scale || !this._normalized?.tooltip.show) return;
-		let t = e.currentTarget.getBoundingClientRect();
-		if (t.width <= 0 || t.height <= 0) {
+		let t = e.currentTarget, n = t.getBoundingClientRect();
+		if (n.width <= 0 || n.height <= 0) {
 			this._tooltip = void 0;
 			return;
 		}
-		let n = e.clientX - t.left, r = e.clientY - t.top, i = n * this._renderLayout.width / t.width, a = r * this._renderLayout.height / t.height, o = this._renderLayout.cell + this._renderLayout.gap;
-		if (i < this._renderLayout.gridX || i > this._renderLayout.gridX + this._renderLayout.gridWidth || a < this._renderLayout.gridY || a > this._renderLayout.gridY + this._renderLayout.gridHeight) {
+		let r = e.clientX - n.left, i = e.clientY - n.top, a = r * this._renderLayout.canvasWidth / n.width, o = i * this._renderLayout.height / n.height, s = this._renderLayout.cell + this._renderLayout.gap;
+		if (a < this._renderLayout.gridX || a > this._renderLayout.gridX + this._renderLayout.gridWidth || o < this._renderLayout.gridY || o > this._renderLayout.gridY + this._renderLayout.gridHeight) {
 			this._tooltip = void 0;
 			return;
 		}
-		let s = Math.floor((i - this._renderLayout.gridX) / o), c = Math.floor((a - this._renderLayout.gridY) / o), l = (this._placement?.cells ?? []).filter((e) => e.row === c && e.col === s), u = l[0]?.slots ?? 1, d = i - this._renderLayout.gridX - s * o, f = Math.min(u - 1, Math.max(0, Math.floor(d / this._renderLayout.cell * u))), p = l.find((e) => e.slot === f) ?? l[0], m = p ? this._buckets[p.index] : void 0;
-		if (!p || !m) {
+		let c = Math.floor((a - this._renderLayout.gridX) / s), l = Math.floor((o - this._renderLayout.gridY) / s), u = a - this._renderLayout.gridX - c * s, d = o - this._renderLayout.gridY - l * s;
+		if (u >= this._renderLayout.cell || d >= this._renderLayout.cell) {
 			this._tooltip = void 0;
 			return;
 		}
-		let h = p.slots > 1 || p.repeatedLocalStart ? ` (${On(m.start)})` : "", ee = `${this._formatDate(m.start)}${h} - ${this._formatDate(m.end)}: ${F(m.value, this._scale, this.hass?.locale?.language)}`;
+		let f = (this._placement?.cells ?? []).filter((e) => e.row === l && e.col === c), p = f[0]?.slots ?? 1, ee = Math.min(p - 1, Math.max(0, Math.floor(u / this._renderLayout.cell * p))), m = f.find((e) => e.slot === ee) ?? f[0], h = m ? this._buckets[m.index] : void 0;
+		if (!m || !h) {
+			this._tooltip = void 0;
+			return;
+		}
+		let te = m.slots > 1 || m.repeatedLocalStart ? ` (${kn(h.start)})` : "", ne = `${this._formatDate(h.start)}${te} - ${this._formatDate(h.end)}: ${F(h.value, this._scale, this.hass?.locale?.language)}`, g = t.parentElement?.clientWidth || n.width;
 		this._tooltip = {
-			x: Math.min(n + 12, t.width - 160),
-			y: Math.max(4, r - 28),
-			bucket: m,
-			label: ee
+			x: Math.max(0, Math.min(r + 12, Math.max(0, g - cr))),
+			y: Math.max(4, i - 28),
+			bucket: h,
+			label: ne
 		};
 	}
 	_handleCanvasClick() {
@@ -2814,13 +2863,13 @@ var nr = `${dt}-editor`, rr = 64, ir = 6e4, ar = class extends Error {
 		return `${e.state}${t}`;
 	}
 	_formatDate(e) {
-		return Yn(e, this._normalized?.bucket.interval ?? "day", this.hass?.locale?.language);
+		return Xn(e, this._normalized?.bucket.interval ?? "day", this.hass?.locale?.language);
 	}
 	_xAxisLabel() {
-		return Zn(this._normalized?.bucket.interval).x;
+		return Qn(this._normalized?.bucket.interval).x;
 	}
 	_yAxisLabel() {
-		return Zn(this._normalized?.bucket.interval).y;
+		return Qn(this._normalized?.bucket.interval).y;
 	}
 	_colorAxisLabel() {
 		return `${this._bucketValueLabel(this._normalized?.bucket.value)}${this._scale?.unit ? ` (${this._scale.unit})` : ""}`;
@@ -2855,7 +2904,7 @@ var nr = `${dt}-editor`, rr = 64, ir = 6e4, ar = class extends Error {
 			12,
 			18,
 			23
-		]) : t === "5minute" ? Qn() : t === "day" ? $n(this.hass?.locale?.language) : t === "month" ? er(this.hass?.locale?.language) : [{
+		]) : t === "5minute" ? $n() : t === "day" ? er(this.hass?.locale?.language) : t === "month" ? tr(this.hass?.locale?.language) : [{
 			col: 0,
 			label: "Start",
 			align: "left"
@@ -2887,7 +2936,7 @@ var nr = `${dt}-editor`, rr = 64, ir = 6e4, ar = class extends Error {
 		return N(this.hass?.locale?.language, { hour: "numeric" }).formatToParts(e).filter((e) => e.type === "hour" || e.type === "dayPeriod").map((e) => e.value.toLowerCase()).join("").replace(/\s/g, "");
 	}
 	_rowLabel(e) {
-		return Xn(e, this._normalized?.bucket.interval ?? "day", this.hass?.locale?.language);
+		return Zn(e, this._normalized?.bucket.interval ?? "day", this.hass?.locale?.language);
 	}
 	static {
 		this.styles = o`
@@ -3019,6 +3068,11 @@ var nr = `${dt}-editor`, rr = 64, ir = 6e4, ar = class extends Error {
     }
 
     .grid-bound .canvas-wrap {
+      min-height: 0;
+      overflow: visible;
+    }
+
+    .grid-bound .canvas-clip {
       overflow: hidden;
     }
 
@@ -3106,7 +3160,9 @@ var nr = `${dt}-editor`, rr = 64, ir = 6e4, ar = class extends Error {
       box-shadow: var(--ha-card-box-shadow, 0 2px 8px rgba(0, 0, 0, 0.22));
       color: var(--primary-text-color);
       font-size: 12px;
-      max-width: 220px;
+      box-sizing: border-box;
+      max-width: min(100%, ${cr}px);
+      overflow-wrap: anywhere;
       padding: 6px 8px;
       pointer-events: none;
       position: absolute;
@@ -3119,7 +3175,7 @@ var nr = `${dt}-editor`, rr = 64, ir = 6e4, ar = class extends Error {
     }
   `;
 	}
-}, sr = class extends j {
+}, dr = class extends j {
 	constructor(...e) {
 		super(...e), this._form = dn();
 	}
@@ -3149,7 +3205,7 @@ var nr = `${dt}-editor`, rr = 64, ir = 6e4, ar = class extends Error {
 		let { entity: e, ...t } = this._config ?? {};
 		return {
 			...t,
-			entities: $(this._config ?? {})
+			entities: fn(this._config ?? {})
 		};
 	}
 	_handleValueChanged(e) {
@@ -3157,16 +3213,16 @@ var nr = `${dt}-editor`, rr = 64, ir = 6e4, ar = class extends Error {
 		let t = e.detail.value ?? {}, n = this._selectedEntities(t.entities), r = {
 			...this._config,
 			...t,
-			entities: pn(this._config, n)
+			entities: mn(this._config, n)
 		};
 		this._applyConfig(r);
 	}
 	_selectedEntities(e) {
-		return Array.isArray(e) ? e.filter((e) => typeof e == "string" && e.length > 0) : typeof e == "string" && e.length > 0 ? [e] : $(this._config ?? {});
+		return Array.isArray(e) ? e.filter((e) => typeof e == "string" && e.length > 0) : typeof e == "string" && e.length > 0 ? [e] : fn(this._config ?? {});
 	}
 	_renderEntityNameEditor() {
 		if (!this._config) return D;
-		let e = pn(this._config, $(this._config));
+		let e = mn(this._config, fn(this._config));
 		return e.length === 0 ? D : T`
       <section class="editor-section" aria-label="Entity labels">
         <div class="editor-title">Entity labels</div>
@@ -3195,7 +3251,7 @@ var nr = `${dt}-editor`, rr = 64, ir = 6e4, ar = class extends Error {
 	_handleEntityNameInput(e, t) {
 		if (!this._config) return;
 		let n = t.target;
-		this._applyConfig(mn(this._config, e, n.value));
+		this._applyConfig(hn(this._config, e, n.value));
 	}
 	_defaultEntityName(e) {
 		let t = V(this.hass, e);
@@ -3290,7 +3346,7 @@ var nr = `${dt}-editor`, rr = 64, ir = 6e4, ar = class extends Error {
   `;
 	}
 };
-if (customElements.get("universal-heatmap-card") || customElements.define(dt, or), customElements.get(nr) || customElements.define(nr, sr), typeof window < "u") {
+if (customElements.get("universal-heatmap-card") || customElements.define(dt, ur), customElements.get(rr) || customElements.define(rr, dr), typeof window < "u") {
 	let e = window.customCards ??= [];
 	e.some((e) => e?.type === "universal-heatmap-card") || e.push({
 		type: dt,
