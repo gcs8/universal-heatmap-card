@@ -1,12 +1,20 @@
 import { restoreTimeZone } from "./helpers/tz";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
+  addInterval,
+  alignStart,
   generateBucketWindows,
   historyRowsToBuckets,
   statisticsRowsToBuckets,
 } from "../src/data/buckets";
 
 describe("bucket generation", () => {
+  it("keeps early Gregorian years when a week crosses the new year", () => {
+    const start = alignStart(new Date("0099-01-01T12:00:00"), "week");
+    expect(start).toEqual(new Date("0098-12-29T00:00:00"));
+    expect(addInterval(start, "week")).toEqual(new Date("0099-01-05T00:00:00"));
+  });
+
   it("generates day buckets across a range", () => {
     const start = new Date(2026, 4, 1, 12);
     const end = new Date(2026, 4, 4);
@@ -109,6 +117,15 @@ it("keeps every 5-minute bucket across the fall-back transition", () => {
       .every((window) => window.start.getTimezoneOffset() === 300),
   ).toBe(true);
 });
+  it.each([
+    ["5minute", "2026-11-01T06:30:00.000Z"],
+    ["hour", "2026-11-01T06:00:00.000Z"],
+  ] as const)("floors %s in the second occurrence of the fall-back hour", (interval, expected) => {
+    for (const instant of ["2026-11-01T06:30:00Z", "2026-11-01T06:34:59.999Z"]) {
+      expect(alignStart(new Date(instant), interval).toISOString()).toBe(expected);
+    }
+  });
+
   it("keeps 23 elapsed hours across the spring-forward day", () => {
     const windows = generateBucketWindows(
       { start: new Date("2026-03-08T05:00:00Z"), end: new Date("2026-03-09T04:00:00Z") },
@@ -185,9 +202,7 @@ describe("bounded bucket generation", () => {
   });
 
   it("requires each calendar step to advance", () => {
-    const step = vi.spyOn(Date.prototype, "setDate").mockImplementation(function (this: Date) {
-      return this.getTime();
-    });
+    const step = vi.spyOn(Date.prototype, "getDate").mockReturnValue(0);
     try {
       expect(() => generateBucketWindows(oneStepRange(), "day")).toThrow(/advance/);
     } finally {
@@ -197,12 +212,97 @@ describe("bounded bucket generation", () => {
 });
 
 it("stops generation at the first window beyond the configured limit", () => {
-  const range = { start: new Date(2026, 0, 1), end: new Date(2026, 0, 8) };
-  const step = vi.spyOn(Date.prototype, "setTime");
+  let checks = 0;
+  const end = new Date(2026, 0, 8);
+  const range = {
+    start: new Date(2026, 0, 1),
+    get end() {
+      checks += 1;
+      return end;
+    },
+  };
+  expect(generateBucketWindows(range, "hour", 2)).toBeNull();
+  expect(checks).toBe(3);
+});
+
+describe("midnight DST boundaries (America/Havana)", () => {
+  const originalTz = process.env.TZ;
+  beforeAll(() => { process.env.TZ = "America/Havana"; });
+  afterAll(() => restoreTimeZone(originalTz));
+
+  it("returns to midnight on the day following the gap", () => {
+    const windows = generateBucketWindows({ start: new Date(2026, 2, 7), end: new Date(2026, 2, 11) }, "day");
+    expect(windows.map(({ start }) => [start.getDate(), start.getHours()])).toEqual([
+      [7, 0], [8, 1], [9, 0], [10, 0],
+    ]);
+    expect(windows.at(-1)?.end).toEqual(new Date(2026, 2, 11));
+  });
+
+  it.each([
+    ["week", 2], ["month", 1],
+  ] as const)("selects the %s boundary before resolving local midnight", (interval, firstDay) => {
+    expect(alignStart(new Date(2026, 2, 8, 12), interval)).toEqual(new Date(2026, 2, firstDay));
+  });
+
+  it("returns to midnight after a month starts in a gap", () => {
+    // April 1, 2012 began at 01:00 in Havana.
+    const start = alignStart(new Date(2012, 3, 15), "month");
+    expect(start.getHours()).toBe(1);
+    expect(addInterval(start, "month")).toEqual(new Date(2012, 4, 1));
+  });
+});
+
+it("returns to midnight after a week starts in a gap", () => {
+  const originalTz = process.env.TZ;
+  process.env.TZ = "Africa/Casablanca";
   try {
-    expect(generateBucketWindows(range, "hour", 2)).toBeNull();
-    expect(step).toHaveBeenCalledTimes(3);
+    const start = alignStart(new Date(2009, 5, 1, 12), "week");
+    expect(start.getHours()).toBe(1);
+    expect(addInterval(start, "week")).toEqual(new Date(2009, 5, 8));
   } finally {
-    step.mockRestore();
+    restoreTimeZone(originalTz);
+  }
+});
+
+it("keeps hourly alignment on whole hours across sub-hour DST transitions", () => {
+  const originalTz = process.env.TZ;
+  process.env.TZ = "Australia/Lord_Howe";
+  try {
+    // Spring-forward: 2026-10-04 jumps 02:00 +10:30 -> 02:30 +11:00.
+    // Starting at 02:45 +11:00 clamps only the first window to 02:30 +11:00 while
+    // keeping subsequent windows on exact local whole hours (03:00, 04:00).
+    const springInput = new Date("2026-10-03T15:45:00Z");
+    const springAligned = alignStart(springInput, "hour");
+    expect(springAligned.getTime()).toBeLessThanOrEqual(springInput.getTime());
+    expect(springInput.getTime()).toBeLessThan(springAligned.getTime() + 3_600_000);
+    const springWindows = generateBucketWindows(
+      { start: springInput, end: new Date("2026-10-03T18:00:00Z") },
+      "hour",
+    );
+    expect(springWindows.map(({ start }) => [start.getHours(), start.getMinutes()])).toEqual([
+      [2, 30],
+      [3, 0],
+      [4, 0],
+    ]);
+    expect(springWindows[0]?.start.toISOString()).toBe("2026-10-03T15:30:00.000Z");
+    expect(springWindows[0]?.end.toISOString()).toBe("2026-10-03T16:00:00.000Z");
+
+    // Fall-back: 2026-04-05 repeats 01:30..02:00 (+11:00 -> +10:30).
+    // Starting at second 01:45 +10:30 keeps alignStart containing the input and
+    // places subsequent windows on exact local whole hours (02:00, 03:00 +10:30).
+    const fallInput = new Date("2026-04-04T15:15:00Z");
+    const fallAligned = alignStart(fallInput, "hour");
+    expect(fallAligned.getTime()).toBeLessThanOrEqual(fallInput.getTime());
+    expect(fallInput.getTime()).toBeLessThan(fallAligned.getTime() + 3_600_000);
+    const fallWindows = generateBucketWindows(
+      { start: fallInput, end: new Date("2026-04-04T17:30:00Z") },
+      "hour",
+    );
+    expect(fallWindows.slice(1).map(({ start }) => [start.getHours(), start.getMinutes()])).toEqual([
+      [2, 0],
+      [3, 0],
+    ]);
+  } finally {
+    restoreTimeZone(originalTz);
   }
 });

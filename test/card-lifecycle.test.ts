@@ -452,6 +452,35 @@ describe("card geometry and resize lifecycle", () => {
     });
   });
 
+  it("adds offsets only to repeated five-minute starts in the displayed grid", () => {
+    withTimeZone("America/New_York", () => {
+      const card = cardFixture();
+      const state = inside(card);
+      canvasFixture(card);
+      state._normalized.bucket.interval = "5minute";
+      // Only 01:30 and 01:35 occur on both sides of the transition in this range.
+      const windows = generateBucketWindows({
+        start: new Date("2026-11-01T05:30:00Z"), end: new Date("2026-11-01T06:40:00Z"),
+      }, "5minute");
+      state._buckets = windows.map((window, index) => ({ ...result(index).buckets[0]!, ...window }));
+      state._drawHeatmap();
+      const layout = state._renderLayout!;
+      const hover = (index: number) => {
+        state._handleCanvasMove({
+          currentTarget: { getBoundingClientRect: () => ({ left: 0, top: 0, width: layout.width, height: layout.height }) },
+          clientX: layout.gridX + index * (layout.cell + layout.gap) + layout.cell / 2,
+          clientY: layout.gridY + layout.cell / 2,
+        } as unknown as MouseEvent);
+        expect(state._tooltip?.bucket).toBe(state._buckets[index]);
+        return state._tooltip!.label;
+      };
+      expect(hover(0)).toContain("UTC-04:00");
+      expect(hover(12)).toContain("UTC-05:00");
+      expect(hover(2)).not.toContain("UTC");
+      expect(hover(6)).not.toContain("UTC");
+    });
+  });
+
   it("keeps carried markers inside tiny cells with axes hidden", () => {
     const card = cardFixture();
     const state = inside(card);

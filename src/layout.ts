@@ -38,6 +38,7 @@ export interface GridCell {
   slot: number;
   /** Number of cells sharing the column, i.e. 2 for a repeated fall-back hour. */
   slots: number;
+  repeatedLocalStart?: boolean;
 }
 
 export interface GridPlacement {
@@ -97,14 +98,27 @@ export function placeBucketsOnGrid(
   }
 
   if (interval !== "hour") {
-    buckets.forEach((_bucket, index) => {
-      cells.push({
+    const firstByLocalStart = new Map<number, GridCell>();
+    buckets.forEach(({ start }, index) => {
+      const cell: GridCell = {
         index,
         row: Math.floor(index / safeCols),
         col: index % safeCols,
         slot: 0,
         slots: 1,
-      });
+      };
+      if (interval === "5minute") {
+        // Equal local dates and times have equal offset-adjusted timestamps.
+        const localStart = start.getTime() - start.getTimezoneOffset() * 60_000;
+        const first = firstByLocalStart.get(localStart);
+        if (first) {
+          first.repeatedLocalStart = true;
+          cell.repeatedLocalStart = true;
+        } else {
+          firstByLocalStart.set(localStart, cell);
+        }
+      }
+      cells.push(cell);
     });
     return { rows: Math.max(1, Math.ceil(buckets.length / safeCols)), cols: safeCols, cells };
   }

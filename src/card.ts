@@ -1080,9 +1080,8 @@ export class UniversalHeatmapCard extends LitElement {
       return;
     }
 
-    // Repeated DST hours share a column, so name the offset that tells them apart.
-    const offset = cell.slots > 1 ? ` (${utcOffsetLabel(bucket.start)})` : "";
-    const label = `${this._formatDate(bucket.start)} - ${this._formatDate(bucket.end)}${offset}: ${formatValue(
+    const offset = cell.slots > 1 || cell.repeatedLocalStart ? ` (${utcOffsetLabel(bucket.start)})` : "";
+    const label = `${this._formatDate(bucket.start)}${offset} - ${this._formatDate(bucket.end)}: ${formatValue(
       bucket.value,
       this._scale,
       this.hass?.locale?.language,

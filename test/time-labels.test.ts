@@ -62,6 +62,23 @@ describe("time labels", () => {
     "th-TH-u-ca-buddhist-nu-thai",
   ];
 
+  it.each(["en-US-u-ca-persian", "fa-IR", "ar-SA", "th-TH"])(
+    "labels rows and buckets using the Gregorian grid in %s", (locale) => {
+      const date = new Date(2026, 4, 1);
+      const format = (options: Intl.DateTimeFormatOptions) =>
+        new Intl.DateTimeFormat(locale, { ...options, calendar: "gregory" }).format(date);
+      expect(formatRowStart(date, "month", locale)).toBe(format({ year: "2-digit" }));
+      expect(formatRowStart(date, "day", locale)).toBe(format({ month: "short", day: "numeric" }));
+      expect(formatBucketDate(date, "day", locale)).toBe(format({ month: "short", day: "numeric" }));
+      expect(formatBucketDate(date, "month", locale)).toBe(format({ month: "short", year: "numeric" }));
+    },
+  );
+
+  it("identifies the year for the same month on different rows", () => {
+    expect(formatBucketDate(new Date(2026, 4, 1), "month", "en-US")).toBe("May 2026");
+    expect(formatBucketDate(new Date(2027, 4, 1), "month", "en-US")).toBe("May 2027");
+  });
+
   it.each(locales)("keeps all twelve Gregorian bucket months localized for %s", (locale) => {
     const DateTimeFormat = Intl.DateTimeFormat;
     let formatter: Intl.DateTimeFormat | undefined;

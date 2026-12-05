@@ -6,8 +6,10 @@ export function formatBucketDate(
   locale?: string,
 ): string {
   return new Intl.DateTimeFormat(locale, {
+    calendar: "gregory",
     month: "short",
-    day: "numeric",
+    day: interval === "month" ? undefined : "numeric",
+    year: interval === "month" ? "numeric" : undefined,
     hour: interval === "hour" || interval === "5minute" ? "numeric" : undefined,
     minute: interval === "5minute" ? "2-digit" : undefined,
   }).format(date);
@@ -24,7 +26,7 @@ export function formatRowStart(
       : interval === "5minute"
         ? { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }
         : { month: "short", day: "numeric" };
-  return new Intl.DateTimeFormat(locale, options).format(date);
+  return new Intl.DateTimeFormat(locale, { ...options, calendar: "gregory" }).format(date);
 }
 
 export function axisLabelsForInterval(interval?: BucketInterval): { x: string; y: string } {

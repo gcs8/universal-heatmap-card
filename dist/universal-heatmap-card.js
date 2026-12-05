@@ -1370,22 +1370,33 @@ function Ht(e) {
 		"change"
 	].includes(e) ? e : null;
 }
-function Ut(e, t) {
-	let n = new Date(e);
-	if (n.setMilliseconds(0), n.setSeconds(0), t === "5minute" ? n.setMinutes(Math.floor(n.getMinutes() / 5) * 5) : n.setMinutes(0), (t === "day" || t === "week" || t === "month") && n.setHours(0, 0, 0, 0), t === "week") {
-		let e = n.getDay(), t = e === 0 ? -6 : 1 - e;
-		n.setDate(n.getDate() + t);
+function K(e, t, n) {
+	if (e >= 0 && e < 100) {
+		let r = new Date(2e3, 0, 1);
+		return r.setFullYear(e, t, n), r;
 	}
-	return t === "month" && n.setDate(1), n;
+	return new Date(e, t, n);
+}
+function Ut(e, t) {
+	if (t === "hour" || t === "5minute") {
+		let n = t === "hour" ? e.getMinutes() : e.getMinutes() % 5;
+		return /* @__PURE__ */ new Date(e.getTime() - n * 6e4 - e.getSeconds() * 1e3 - e.getMilliseconds());
+	}
+	let n = e.getFullYear(), r = e.getMonth(), i = e.getDate();
+	switch (t) {
+		case "day": return K(n, r, i);
+		case "week": return K(n, r, i - (e.getDay() + 6) % 7);
+		case "month": return K(n, r, 1);
+		default: throw Error("Unsupported bucket.interval.");
+	}
 }
 function Wt(e, t) {
-	let n = new Date(e);
 	switch (t) {
-		case "5minute": return n.setTime(n.getTime() + 3e5), n;
-		case "hour": return n.setTime(n.getTime() + Bt), n;
-		case "day": return n.setDate(n.getDate() + 1), n;
-		case "week": return n.setDate(n.getDate() + 7), n;
-		case "month": return n.setMonth(n.getMonth() + 1), n;
+		case "5minute": return new Date(e.getTime() + 3e5);
+		case "hour": return new Date(e.getTime() + Bt);
+		case "day": return K(e.getFullYear(), e.getMonth(), e.getDate() + 1);
+		case "week": return K(e.getFullYear(), e.getMonth(), e.getDate() + 7);
+		case "month": return K(e.getFullYear(), e.getMonth() + 1, 1);
 		default: throw Error("Unsupported bucket.interval.");
 	}
 }
@@ -1396,8 +1407,13 @@ function Gt(e, t, n = Infinity) {
 		if (!Number.isFinite(a.getTime()) || a.getTime() <= i.getTime()) throw Error("Bucket windows must advance to a later date.");
 		if (a > e.start) {
 			if (r.length + 1 > n) return null;
+			let o = new Date(i);
+			if (r.length === 0 && t === "hour" && i.getTimezoneOffset() > e.start.getTimezoneOffset()) {
+				let t = new Date(i.getTime() + (i.getTimezoneOffset() - e.start.getTimezoneOffset()) * 6e4);
+				t.getTime() <= e.start.getTime() && t.getTime() < a.getTime() && (o = t);
+			}
 			r.push({
-				start: new Date(i),
+				start: o,
 				end: new Date(a)
 			});
 		}
@@ -1405,7 +1421,7 @@ function Gt(e, t, n = Infinity) {
 	}
 	return r;
 }
-function K(e, t) {
+function q(e, t) {
 	return e.map((e) => ({
 		...e,
 		value: null,
@@ -1414,8 +1430,8 @@ function K(e, t) {
 	}));
 }
 function Kt(e, t, n, r, i = Date.now()) {
-	let a = Ht(n), o = K(e, "statistics");
-	if (!a) return q(o, r, i);
+	let a = Ht(n), o = q(e, "statistics");
+	if (!a) return J(o, r, i);
 	for (let n of t) {
 		let t = n.start ? new Date(n.start) : void 0;
 		if (!t || Number.isNaN(t.getTime())) continue;
@@ -1431,7 +1447,7 @@ function Kt(e, t, n, r, i = Date.now()) {
 			source: "statistics"
 		};
 	}
-	return q(o, r, i);
+	return J(o, r, i);
 }
 function qt(e, t, n, r, i = Date.now()) {
 	let a = e.map(() => []);
@@ -1448,7 +1464,7 @@ function qt(e, t, n, r, i = Date.now()) {
 			value: t
 		});
 	}
-	return q(e.map((e, t) => {
+	return J(e.map((e, t) => {
 		let r = Jt(a[t] ?? [], n);
 		return {
 			...e,
@@ -1458,7 +1474,7 @@ function qt(e, t, n, r, i = Date.now()) {
 		};
 	}), r, i);
 }
-function q(e, t, n = Date.now()) {
+function J(e, t, n = Date.now()) {
 	if (t === "empty") return e;
 	let r = null;
 	return e.map((e) => e.value === null ? e.start.getTime() >= n ? e : t === "zero" ? {
@@ -1516,14 +1532,14 @@ async function Qt(e, t, n) {
 		let i = await $t(e, t, n, s, o);
 		if (i.some((e) => e.value !== null) || c === "statistics") return {
 			source: "statistics",
-			buckets: q(i, t.missing.mode, r)
+			buckets: J(i, t.missing.mode, r)
 		};
 		u = `No ${t.bucket.value} statistics were available for ${n.entity}.`;
 	} catch (e) {
 		let t = e instanceof Zt ? e.message : "Statistics query failed.";
 		if (c === "statistics") return {
 			source: "statistics",
-			buckets: K(s, "statistics"),
+			buckets: q(s, "statistics"),
 			warning: t
 		};
 		u = t;
@@ -1537,16 +1553,16 @@ async function Qt(e, t, n) {
 	}
 	return {
 		source: "current",
-		buckets: K(s, "current"),
+		buckets: q(s, "current"),
 		warning: "No supported data provider is available for this bucket value yet."
 	};
 }
 async function $t(e, t, n, r, i) {
 	let a = Ht(t.bucket.value);
-	if (!a) return K(r, "statistics");
+	if (!a) return q(r, "statistics");
 	let o = await e.callWS({
 		type: "recorder/statistics_during_period",
-		start_time: i.start.toISOString(),
+		start_time: (r[0]?.start ?? i.start).toISOString(),
 		end_time: i.end.toISOString(),
 		statistic_ids: [n.entity],
 		period: Vt(t.bucket.interval),
@@ -1561,12 +1577,12 @@ async function en(e, t, n, r, i, a) {
 	let o = (i.end.getTime() - i.start.getTime()) / 36e5;
 	if (!e.callApi) return {
 		source: "history",
-		buckets: K(r, "history"),
+		buckets: q(r, "history"),
 		warning: "This Home Assistant object does not expose callApi for history fallback."
 	};
 	if (o > t.data.raw_history_hours) return {
 		source: "history",
-		buckets: K(r, "history"),
+		buckets: q(r, "history"),
 		warning: `This window spans ${o} elapsed hours, over data.raw_history_hours (${t.data.raw_history_hours}). Use recorder statistics, reduce the range, or explicitly raise the cap.`
 	};
 	try {
@@ -1576,7 +1592,7 @@ async function en(e, t, n, r, i, a) {
 		}), s = await e.callApi("GET", `history/period/${i.start.toISOString()}?${o.toString()}&minimal_response&no_attributes`);
 		return !Array.isArray(s) || !s.every(Array.isArray) ? {
 			source: "history",
-			buckets: K(r, "history"),
+			buckets: q(r, "history"),
 			warning: "Invalid history response."
 		} : {
 			source: "history",
@@ -1585,7 +1601,7 @@ async function en(e, t, n, r, i, a) {
 	} catch {
 		return {
 			source: "history",
-			buckets: K(r, "history"),
+			buckets: q(r, "history"),
 			warning: "History fallback failed."
 		};
 	}
@@ -1602,13 +1618,13 @@ function nn(e) {
 		return !1;
 	}
 }
-function J() {
+function Y() {
 	return globalThis.performance?.now?.() ?? Date.now();
 }
-function Y(e) {
+function X(e) {
 	return Math.round(e * 10) / 10;
 }
-function X(e, t, n) {
+function Z(e, t, n) {
 	e && (n ? console.debug(`[Universal Heatmap Card] ${t}`, n) : console.debug(`[Universal Heatmap Card] ${t}`));
 }
 // src/editor-form.ts
@@ -1842,7 +1858,7 @@ function rn() {
 		}
 	};
 }
-function Z(e) {
+function Q(e) {
 	return an(e).map((e) => typeof e == "string" ? e : e.entity).filter((e) => typeof e == "string" && e.length > 0);
 }
 function an(e) {
@@ -1857,7 +1873,7 @@ function on(e, t) {
 	return t.map((e) => n.get(e) ?? e);
 }
 function sn(e, t, n) {
-	let r = Z(e), i = n.trim(), a = on(e, r).map((e) => {
+	let r = Q(e), i = n.trim(), a = on(e, r).map((e) => {
 		let n = typeof e == "string" ? e : e.entity;
 		if (n !== t) return e;
 		let r = typeof e == "string" ? { entity: n } : { ...e };
@@ -1869,7 +1885,7 @@ function sn(e, t, n) {
 	return delete o.entity, o;
 }
 var cn = 12, ln = 560, un = 3, dn = 2, fn = 22, pn = 28, mn = 58, hn = 120, gn = 18, _n = 864e5, vn = 36e5, yn = 5e4;
-function bn(e, t, n = $(t, Math.max(1, e.length))) {
+function bn(e, t, n = zn(t, Math.max(1, e.length))) {
 	let r = Math.max(1, Math.floor(n)), i = [];
 	if (t === "day" || t === "month") {
 		let n = -1, a = -1, o = NaN;
@@ -1888,19 +1904,27 @@ function bn(e, t, n = $(t, Math.max(1, e.length))) {
 			cells: i
 		};
 	}
-	if (t !== "hour") return e.forEach((e, t) => {
-		i.push({
-			index: t,
-			row: Math.floor(t / r),
-			col: t % r,
-			slot: 0,
-			slots: 1
-		});
-	}), {
-		rows: Math.max(1, Math.ceil(e.length / r)),
-		cols: r,
-		cells: i
-	};
+	if (t !== "hour") {
+		let n = /* @__PURE__ */ new Map();
+		return e.forEach(({ start: e }, a) => {
+			let o = {
+				index: a,
+				row: Math.floor(a / r),
+				col: a % r,
+				slot: 0,
+				slots: 1
+			};
+			if (t === "5minute") {
+				let t = e.getTime() - e.getTimezoneOffset() * 6e4, r = n.get(t);
+				r ? (r.repeatedLocalStart = !0, o.repeatedLocalStart = !0) : n.set(t, o);
+			}
+			i.push(o);
+		}), {
+			rows: Math.max(1, Math.ceil(e.length / r)),
+			cols: r,
+			cells: i
+		};
+	}
 	let a = /* @__PURE__ */ new Map(), o = -1, s = "";
 	e.forEach((e, t) => {
 		let n = e.start, c = `${n.getFullYear()}-${n.getMonth()}-${n.getDate()}`;
@@ -1933,7 +1957,7 @@ function Cn(e) {
 	return !Number.isFinite(e) || e <= 0 ? 4 : Math.ceil((e + 8) / 64);
 }
 function wn(e, t = {}, n = /* @__PURE__ */ new Date()) {
-	return zn(Cn(En(e, t, n)), 4, cn);
+	return Bn(Cn(En(e, t, n)), 4, cn);
 }
 function Tn(e, t = {}, n = /* @__PURE__ */ new Date()) {
 	return Math.max(1, Math.ceil(En(e, t, n) / 50));
@@ -1949,7 +1973,7 @@ function Dn(e, t = {}) {
 function On(e, t = ln, n = /* @__PURE__ */ new Date()) {
 	let r = Lt(e, n);
 	if (r > e.data.max_cells) return 0;
-	let i = Math.max(1, r), a = $(e.bucket.interval, i), o = jn(e, n), { cell: s, gap: c } = An({
+	let i = Math.max(1, r), a = zn(e.bucket.interval, i), o = jn(e, n), { cell: s, gap: c } = An({
 		width: t,
 		cols: a,
 		interval: e.bucket.interval,
@@ -1971,7 +1995,7 @@ function An(e) {
 	};
 }
 function jn(e, t) {
-	let n = Math.max(1, Lt(e, t)), r = $(e.bucket.interval, n);
+	let n = Math.max(1, Lt(e, t)), r = zn(e.bucket.interval, n);
 	switch (e.bucket.interval) {
 		case "hour": return Pn(G(e.range, t));
 		case "day": return Mn(G(e.range, t));
@@ -1980,7 +2004,7 @@ function jn(e, t) {
 	}
 }
 function Mn(e) {
-	let t = Q(e.start), n = Q(/* @__PURE__ */ new Date(e.end.getTime() - 1)), r = Fn(t), i = Fn(n);
+	let t = $(e.start), n = $(/* @__PURE__ */ new Date(e.end.getTime() - 1)), r = Fn(t), i = Fn(n);
 	return Math.max(1, Math.floor((i - r) / (7 * _n)) + 1);
 }
 function Nn(e) {
@@ -1988,7 +2012,7 @@ function Nn(e) {
 	return Math.max(1, n - t + 1);
 }
 function Pn(e) {
-	let t = e.start, n = /* @__PURE__ */ new Date(e.end.getTime() - 1), r = Q(t), i = Q(n), a = Math.max(1, Math.floor((i - r) / _n) + 1);
+	let t = e.start, n = /* @__PURE__ */ new Date(e.end.getTime() - 1), r = $(t), i = $(n), a = Math.max(1, Math.floor((i - r) / _n) + 1);
 	if (Math.ceil((e.end.getTime() - e.start.getTime()) / vn) + 1 > yn) return a;
 	let o = new Date(e.start);
 	o.setMilliseconds(0), o.setSeconds(0), o.setMinutes(0);
@@ -2003,7 +2027,7 @@ function Pn(e) {
 	}
 	return Math.max(1, c);
 }
-function Q(e) {
+function $(e) {
 	let t = /* @__PURE__ */ new Date(0);
 	return t.setUTCFullYear(e.getFullYear(), e.getMonth(), e.getDate()), t.setUTCHours(0, 0, 0, 0), t.getTime();
 }
@@ -2026,22 +2050,24 @@ function Rn(e) {
 		default: return 42;
 	}
 }
-function $(e, t) {
+function zn(e, t) {
 	return e === "hour" ? 24 : e === "5minute" ? 48 : e === "day" ? 7 : e === "month" ? 12 : Math.min(12, Math.ceil(Math.sqrt(t * 1.8)));
 }
-function zn(e, t, n) {
+function Bn(e, t, n) {
 	return Math.max(t, Math.min(n, e));
 }
 // src/time-labels.ts
-function Bn(e, t, n) {
+function Vn(e, t, n) {
 	return new Intl.DateTimeFormat(n, {
+		calendar: "gregory",
 		month: "short",
-		day: "numeric",
+		day: t === "month" ? void 0 : "numeric",
+		year: t === "month" ? "numeric" : void 0,
 		hour: t === "hour" || t === "5minute" ? "numeric" : void 0,
 		minute: t === "5minute" ? "2-digit" : void 0
 	}).format(e);
 }
-function Vn(e, t, n) {
+function Hn(e, t, n) {
 	let r = t === "month" ? { year: "2-digit" } : t === "5minute" ? {
 		month: "short",
 		day: "numeric",
@@ -2051,9 +2077,12 @@ function Vn(e, t, n) {
 		month: "short",
 		day: "numeric"
 	};
-	return new Intl.DateTimeFormat(n, r).format(e);
+	return new Intl.DateTimeFormat(n, {
+		...r,
+		calendar: "gregory"
+	}).format(e);
 }
-function Hn(e) {
+function Un(e) {
 	switch (e) {
 		case "5minute": return {
 			x: "elapsed time within each 4-hour row",
@@ -2081,7 +2110,7 @@ function Hn(e) {
 		};
 	}
 }
-function Un() {
+function Wn() {
 	let e = [
 		0,
 		12,
@@ -2091,11 +2120,11 @@ function Un() {
 	];
 	return e.map((t, n) => ({
 		col: t,
-		label: Kn(t * 5),
+		label: qn(t * 5),
 		align: n === 0 ? "left" : n === e.length - 1 ? "right" : "center"
 	}));
 }
-function Wn(e) {
+function Gn(e) {
 	let t = new Intl.DateTimeFormat(e, { weekday: "short" });
 	return Array.from({ length: 7 }, (e, n) => ({
 		col: n,
@@ -2103,7 +2132,7 @@ function Wn(e) {
 		align: "center"
 	}));
 }
-function Gn(e) {
+function Kn(e) {
 	let t = new Intl.DateTimeFormat(e, {
 		month: "short",
 		calendar: "gregory"
@@ -2120,17 +2149,17 @@ function Gn(e) {
 		align: r === 0 ? "left" : r === n.length - 1 ? "right" : "center"
 	}));
 }
-function Kn(e) {
+function qn(e) {
 	if (e === 0) return "0h";
 	let t = Math.floor(e / 60), n = e % 60;
 	return `+${t}h${n === 0 ? "" : `${n}m`}`;
 }
 // src/card.ts
-var qn = `${lt}-editor`, Jn = class extends Error {
+var Jn = `${lt}-editor`, Yn = class extends Error {
 	constructor() {
 		super("Stale heatmap load skipped.");
 	}
-}, Yn = class extends j {
+}, Xn = class extends j {
 	constructor(...e) {
 		super(...e), this._activeIndex = 0, this._buckets = [], this._loading = !1, this._cache = /* @__PURE__ */ new Map(), this._debug = !1, this._deferredLoadPending = !1, this._visibleForLoad = globalThis.IntersectionObserver === void 0, this._loadSeq = 0, this._cellFormatCache = /* @__PURE__ */ new Map();
 	}
@@ -2151,7 +2180,7 @@ var qn = `${lt}-editor`, Jn = class extends Error {
 		let t = this._normalized?.entities[this._activeIndex]?.entity;
 		this._config = e, this._debug = nn(e), this._cache.clear(), this._inFlightKey = void 0, this._loadSeq += 1, this._normalized = Tt(e, this.hass, this._activeIndex);
 		let n = this._resolveActiveIndex(t);
-		n !== this._activeIndex && (this._activeIndex = n, this._normalized = Tt(e, this.hass, n)), this._tileValuesOverride = void 0, this._tooltip = void 0, X(this._debug, "config applied", {
+		n !== this._activeIndex && (this._activeIndex = n, this._normalized = Tt(e, this.hass, n)), this._tileValuesOverride = void 0, this._tooltip = void 0, Z(this._debug, "config applied", {
 			entityCount: this._normalized.entities.length,
 			bucket: this._normalized.bucket,
 			range: this._normalized.range,
@@ -2191,7 +2220,7 @@ var qn = `${lt}-editor`, Jn = class extends Error {
 		};
 	}
 	static getConfigElement() {
-		return document.createElement(qn);
+		return document.createElement(Jn);
 	}
 	static getConfigForm() {
 		return rn();
@@ -2373,7 +2402,7 @@ var qn = `${lt}-editor`, Jn = class extends Error {
 		this._displayedSeriesKey !== r && this._clearDisplayedSeries();
 		let i = this._cache.get(r);
 		if (i && this._isCacheFresh(i, e.data.refresh_interval)) {
-			this._loadSeq += 1, this._inFlightKey = void 0, X(this._debug, "cache hit", {
+			this._loadSeq += 1, this._inFlightKey = void 0, Z(this._debug, "cache hit", {
 				entity: n.entity,
 				source: i.result.source,
 				buckets: i.result.buckets.length,
@@ -2382,21 +2411,21 @@ var qn = `${lt}-editor`, Jn = class extends Error {
 			return;
 		}
 		if (this._inFlightKey === r) {
-			X(this._debug, "load already in flight", {
+			Z(this._debug, "load already in flight", {
 				entity: n.entity,
 				queue: _t(e.data.max_concurrent_requests)
 			});
 			return;
 		}
-		i && X(this._debug, "cache stale", {
+		i && Z(this._debug, "cache stale", {
 			entity: n.entity,
 			ageMs: Date.now() - i.loadedAt,
 			refreshInterval: e.data.refresh_interval
 		});
 		let a = ++this._loadSeq;
 		this._inFlightKey = r, this._loading = !0, this._error = void 0, this._warning = void 0;
-		let o = this._debug ? J() : 0, s = this._debug ? J() : 0;
-		X(this._debug, "load start", {
+		let o = this._debug ? Y() : 0, s = this._debug ? Y() : 0;
+		Z(this._debug, "load start", {
 			entity: n.entity,
 			provider: e.data.provider,
 			range: e.range,
@@ -2404,48 +2433,48 @@ var qn = `${lt}-editor`, Jn = class extends Error {
 		});
 		try {
 			let i = await gt(async () => {
-				if (a !== this._loadSeq) throw new Jn();
+				if (a !== this._loadSeq) throw new Yn();
 				return Qt(t, e, n);
 			}, {
 				maxConcurrent: e.data.max_concurrent_requests,
-				onQueued: (e) => X(this._debug, "request queued", {
+				onQueued: (e) => Z(this._debug, "request queued", {
 					entity: n.entity,
 					...e
 				}),
-				onStart: (e) => X(this._debug, "request start", {
+				onStart: (e) => Z(this._debug, "request start", {
 					entity: n.entity,
 					...e
 				})
 			});
 			if (a !== this._loadSeq) return;
-			let c = this._debug ? Y(J() - s) : 0, l = this._debug ? J() : 0, u = i.buckets.length ? Je(i.buckets, {
+			let c = this._debug ? X(Y() - s) : 0, l = this._debug ? Y() : 0, u = i.buckets.length ? Je(i.buckets, {
 				...e.scale,
 				...n.scale
-			}) : void 0, d = this._debug ? Y(J() - l) : 0;
+			}) : void 0, d = this._debug ? X(Y() - l) : 0;
 			this._cache.set(r, {
 				result: i,
 				scale: u,
 				loadedAt: Date.now()
-			}), this._buckets = i.buckets, this._scale = u, this._displayedSeriesKey = r, this._warning = i.warning, X(this._debug, "load complete", {
+			}), this._buckets = i.buckets, this._scale = u, this._displayedSeriesKey = r, this._warning = i.warning, Z(this._debug, "load complete", {
 				entity: n.entity,
 				source: i.source,
 				buckets: i.buckets.length,
 				fetchMs: c,
 				scaleMs: d,
-				totalMs: Y(J() - o),
+				totalMs: X(Y() - o),
 				scaleMin: u?.min,
 				scaleMax: u?.max,
 				warning: i.warning
 			});
 		} catch (e) {
-			if (e instanceof Jn) {
-				X(this._debug, "stale queued load skipped", { entity: n.entity });
+			if (e instanceof Yn) {
+				Z(this._debug, "stale queued load skipped", { entity: n.entity });
 				return;
 			}
 			if (a !== this._loadSeq) return;
-			this._error = e instanceof Error ? e.message : "Could not load heatmap data.", this._clearDisplayedSeries(), X(this._debug, "load failed", {
+			this._error = e instanceof Error ? e.message : "Could not load heatmap data.", this._clearDisplayedSeries(), Z(this._debug, "load failed", {
 				entity: n.entity,
-				totalMs: Y(J() - o),
+				totalMs: X(Y() - o),
 				error: this._error
 			});
 		} finally {
@@ -2463,7 +2492,7 @@ var qn = `${lt}-editor`, Jn = class extends Error {
 					let t = this._seriesCacheKey(this._normalized, e);
 					this._inFlightKey && this._inFlightKey !== t && (this._loadSeq += 1, this._inFlightKey = void 0, this._loading = !1), this._displayedSeriesKey !== t && (this._clearDisplayedSeries(), this._error = void 0, this._warning = void 0);
 				}
-				this._deferredLoadPending = !0, X(this._debug, "load deferred until visible", { queue: _t(this._normalized.data.max_concurrent_requests) });
+				this._deferredLoadPending = !0, Z(this._debug, "load deferred until visible", { queue: _t(this._normalized.data.max_concurrent_requests) });
 			} else this._deferredLoadPending = !1, this._loadActiveSeries();
 		}
 	}
@@ -2511,7 +2540,7 @@ var qn = `${lt}-editor`, Jn = class extends Error {
 			this._renderLayout = void 0, this._placement = void 0, this._tooltip = void 0, t.setTransform(1, 0, 0, 1, 0, 0), t.clearRect(0, 0, e.width, e.height);
 			return;
 		}
-		let n = this._debug ? J() : 0, r = e.parentElement, i = kn(r?.clientWidth ?? 320), a = this._boundedCanvasHeight(), o = this._calculateLayout(i, a), s = window.devicePixelRatio || 1;
+		let n = this._debug ? Y() : 0, r = e.parentElement, i = kn(r?.clientWidth ?? 320), a = this._boundedCanvasHeight(), o = this._calculateLayout(i, a), s = window.devicePixelRatio || 1;
 		e.width = Math.floor(o.width * s), e.height = Math.floor(o.height * s), e.style.height = `${o.height}px`, e.style.width = `${o.width}px`, t.setTransform(s, 0, 0, s, 0, 0), t.clearRect(0, 0, o.width, o.height), this._drawAxes(t, o);
 		for (let e of this._placement?.cells ?? []) {
 			let n = this._buckets[e.index];
@@ -2524,7 +2553,7 @@ var qn = `${lt}-editor`, Jn = class extends Error {
 			}
 			this._drawCellValue(t, n, o, i, a, s, r);
 		}
-		this._renderLayout = o, X(this._debug, "draw complete", {
+		this._renderLayout = o, Z(this._debug, "draw complete", {
 			buckets: this._buckets.length,
 			cols: o.cols,
 			rows: o.rows,
@@ -2532,11 +2561,11 @@ var qn = `${lt}-editor`, Jn = class extends Error {
 			width: o.width,
 			height: o.height,
 			maxCanvasHeight: a,
-			ms: Y(J() - n)
+			ms: X(Y() - n)
 		});
 	}
 	_calculateLayout(e, t) {
-		let n = this._normalized?.bucket.interval ?? "day", r = $(n, Math.max(1, this._buckets.length)), i = bn(this._buckets, n, r);
+		let n = this._normalized?.bucket.interval ?? "day", r = zn(n, Math.max(1, this._buckets.length)), i = bn(this._buckets, n, r);
 		this._placement = i;
 		let a = An({
 			width: e,
@@ -2645,7 +2674,7 @@ var qn = `${lt}-editor`, Jn = class extends Error {
 			this._tooltip = void 0;
 			return;
 		}
-		let h = p.slots > 1 ? ` (${xn(m.start)})` : "", ee = `${this._formatDate(m.start)} - ${this._formatDate(m.end)}${h}: ${P(m.value, this._scale, this.hass?.locale?.language)}`;
+		let h = p.slots > 1 || p.repeatedLocalStart ? ` (${xn(m.start)})` : "", ee = `${this._formatDate(m.start)}${h} - ${this._formatDate(m.end)}: ${P(m.value, this._scale, this.hass?.locale?.language)}`;
 		this._tooltip = {
 			x: Math.min(n + 12, t.width - 160),
 			y: Math.max(4, r - 28),
@@ -2711,13 +2740,13 @@ var qn = `${lt}-editor`, Jn = class extends Error {
 		return `${e.state}${t}`;
 	}
 	_formatDate(e) {
-		return Bn(e, this._normalized?.bucket.interval ?? "day", this.hass?.locale?.language);
+		return Vn(e, this._normalized?.bucket.interval ?? "day", this.hass?.locale?.language);
 	}
 	_xAxisLabel() {
-		return Hn(this._normalized?.bucket.interval).x;
+		return Un(this._normalized?.bucket.interval).x;
 	}
 	_yAxisLabel() {
-		return Hn(this._normalized?.bucket.interval).y;
+		return Un(this._normalized?.bucket.interval).y;
 	}
 	_colorAxisLabel() {
 		return `${this._bucketValueLabel(this._normalized?.bucket.value)}${this._scale?.unit ? ` (${this._scale.unit})` : ""}`;
@@ -2752,7 +2781,7 @@ var qn = `${lt}-editor`, Jn = class extends Error {
 			12,
 			18,
 			23
-		]) : t === "5minute" ? Un() : t === "day" ? Wn(this.hass?.locale?.language) : t === "month" ? Gn(this.hass?.locale?.language) : [{
+		]) : t === "5minute" ? Wn() : t === "day" ? Gn(this.hass?.locale?.language) : t === "month" ? Kn(this.hass?.locale?.language) : [{
 			col: 0,
 			label: "Start",
 			align: "left"
@@ -2784,7 +2813,7 @@ var qn = `${lt}-editor`, Jn = class extends Error {
 		return new Intl.DateTimeFormat(this.hass?.locale?.language, { hour: "numeric" }).formatToParts(e).filter((e) => e.type === "hour" || e.type === "dayPeriod").map((e) => e.value.toLowerCase()).join("").replace(/\s/g, "");
 	}
 	_rowLabel(e) {
-		return Vn(e, this._normalized?.bucket.interval ?? "day", this.hass?.locale?.language);
+		return Hn(e, this._normalized?.bucket.interval ?? "day", this.hass?.locale?.language);
 	}
 	static {
 		this.styles = o`
@@ -3016,7 +3045,7 @@ var qn = `${lt}-editor`, Jn = class extends Error {
     }
   `;
 	}
-}, Xn = class extends j {
+}, Zn = class extends j {
 	constructor(...e) {
 		super(...e), this._form = rn();
 	}
@@ -3046,7 +3075,7 @@ var qn = `${lt}-editor`, Jn = class extends Error {
 		let { entity: e, ...t } = this._config ?? {};
 		return {
 			...t,
-			entities: Z(this._config ?? {})
+			entities: Q(this._config ?? {})
 		};
 	}
 	_handleValueChanged(e) {
@@ -3059,11 +3088,11 @@ var qn = `${lt}-editor`, Jn = class extends Error {
 		this._applyConfig(r);
 	}
 	_selectedEntities(e) {
-		return Array.isArray(e) ? e.filter((e) => typeof e == "string" && e.length > 0) : typeof e == "string" && e.length > 0 ? [e] : Z(this._config ?? {});
+		return Array.isArray(e) ? e.filter((e) => typeof e == "string" && e.length > 0) : typeof e == "string" && e.length > 0 ? [e] : Q(this._config ?? {});
 	}
 	_renderEntityNameEditor() {
 		if (!this._config) return D;
-		let e = on(this._config, Z(this._config));
+		let e = on(this._config, Q(this._config));
 		return e.length === 0 ? D : T`
       <section class="editor-section" aria-label="Entity labels">
         <div class="editor-title">Entity labels</div>
@@ -3187,7 +3216,7 @@ var qn = `${lt}-editor`, Jn = class extends Error {
   `;
 	}
 };
-customElements.get("universal-heatmap-card") || customElements.define(lt, Yn), customElements.get(qn) || customElements.define(qn, Xn), window.customCards = window.customCards ?? [], window.customCards.push({
+customElements.get("universal-heatmap-card") || customElements.define(lt, Xn), customElements.get(Jn) || customElements.define(Jn, Zn), window.customCards = window.customCards ?? [], window.customCards.push({
 	type: lt,
 	name: ut,
 	preview: !0,

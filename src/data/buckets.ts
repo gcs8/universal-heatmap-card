@@ -29,51 +29,50 @@ export function statisticsTypeForValue(value: BucketValueName): string | null {
   return null;
 }
 
+function localMidnight(year: number, month: number, day: number): Date {
+  if (year >= 0 && year < 100) {
+    // The multi-argument Date constructor maps years 0–99 to 1900–1999.
+    const boundary = new Date(2000, 0, 1);
+    boundary.setFullYear(year, month, day);
+    return boundary;
+  }
+  return new Date(year, month, day);
+}
+
 export function alignStart(date: Date, interval: BucketInterval): Date {
-  const aligned = new Date(date);
-  aligned.setMilliseconds(0);
-  aligned.setSeconds(0);
-
-  if (interval !== "5minute") {
-    aligned.setMinutes(0);
-  } else {
-    aligned.setMinutes(Math.floor(aligned.getMinutes() / 5) * 5);
-  }
-  if (interval === "day" || interval === "week" || interval === "month") {
-    aligned.setHours(0, 0, 0, 0);
-  }
-  if (interval === "week") {
-    const day = aligned.getDay();
-    const diff = day === 0 ? -6 : 1 - day;
-    aligned.setDate(aligned.getDate() + diff);
-  }
-  if (interval === "month") {
-    aligned.setDate(1);
+  if (interval === "hour" || interval === "5minute") {
+    // Subtract elapsed time to stay in the same occurrence of a repeated hour.
+    const minutes = interval === "hour" ? date.getMinutes() : date.getMinutes() % 5;
+    return new Date(date.getTime() - minutes * 60_000 - date.getSeconds() * 1_000 - date.getMilliseconds());
   }
 
-  return aligned;
+  const year = date.getFullYear();
+  const month = date.getMonth();
+  const day = date.getDate();
+  switch (interval) {
+    case "day":
+      return localMidnight(year, month, day);
+    case "week":
+      return localMidnight(year, month, day - (date.getDay() + 6) % 7);
+    case "month":
+      return localMidnight(year, month, 1);
+    default:
+      throw new Error("Unsupported bucket.interval.");
+  }
 }
 
 export function addInterval(date: Date, interval: BucketInterval): Date {
-  const next = new Date(date);
   switch (interval) {
     case "5minute":
-      next.setTime(next.getTime() + 5 * 60_000);
-      return next;
+      return new Date(date.getTime() + 5 * 60_000);
     case "hour":
-      // Advance by an absolute elapsed hour so DST transitions keep every
-      // bucket: setHours() would repeat or skip the transition hour.
-      next.setTime(next.getTime() + HOUR_MS);
-      return next;
+      return new Date(date.getTime() + HOUR_MS);
     case "day":
-      next.setDate(next.getDate() + 1);
-      return next;
+      return localMidnight(date.getFullYear(), date.getMonth(), date.getDate() + 1);
     case "week":
-      next.setDate(next.getDate() + 7);
-      return next;
+      return localMidnight(date.getFullYear(), date.getMonth(), date.getDate() + 7);
     case "month":
-      next.setMonth(next.getMonth() + 1);
-      return next;
+      return localMidnight(date.getFullYear(), date.getMonth() + 1, 1);
     default:
       throw new Error("Unsupported bucket.interval.");
   }
@@ -96,7 +95,22 @@ export function generateBucketWindows(
     }
     if (next > range.start) {
       if (windows.length + 1 > maxCells) return null;
-      windows.push({ start: new Date(cursor), end: new Date(next) });
+      let start = new Date(cursor);
+      if (
+        windows.length === 0 &&
+        interval === "hour" &&
+        cursor.getTimezoneOffset() > range.start.getTimezoneOffset()
+      ) {
+        // Sub-hour spring-forward (e.g. +30 min): clamp only the first window's
+        // start to the transition instant so subsequent windows stay on whole hours.
+        const clamped = new Date(
+          cursor.getTime() + (cursor.getTimezoneOffset() - range.start.getTimezoneOffset()) * 60_000,
+        );
+        if (clamped.getTime() <= range.start.getTime() && clamped.getTime() < next.getTime()) {
+          start = clamped;
+        }
+      }
+      windows.push({ start, end: new Date(next) });
     }
     cursor = next;
   }
