@@ -46,6 +46,31 @@ function autoConfig(hours = 2, rawHistoryHours = 24) {
 
 afterEach(() => vi.useRealTimers());
 
+describe("aligned statistics queries", () => {
+  it.each([
+    { interval: "month", range: { start: "2026-05-15", end: "2026-06-12" }, first: new Date(2026, 4, 1) },
+    { interval: "hour", range: { hours: 2, align: "rolling" }, first: new Date(2026, 4, 15, 13) },
+  ] as const)("includes the first $interval statistic", async ({ interval, range, first }) => {
+    vi.useFakeTimers();
+    const now = new Date(2026, 4, 15, 15, 30);
+    vi.setSystemTime(now);
+    const entity = "sensor.example";
+    const config = normalizeConfig({ entity, range, bucket: { interval, value: "mean" }, data: { provider: "statistics" } });
+    const row = { start: first.toISOString(), mean: 7 };
+    const callWS = vi.fn(async (message: Record<string, unknown>) => ({
+      [entity]: row.start >= String(message.start_time) ? [row] : [],
+    }));
+    const hass: HomeAssistant = { states: {}, callWS: async <T>(message: Record<string, unknown>) => await callWS(message) as T };
+    const result = await fetchHeatmapBuckets(hass, config, config.entities[0]!);
+
+    expect(callWS).toHaveBeenCalledWith(expect.objectContaining({
+      start_time: first.toISOString(),
+      end_time: (interval === "month" ? new Date(2026, 5, 12) : now).toISOString(),
+    }));
+    expect(result.buckets[0]).toMatchObject({ start: first, value: 7 });
+  });
+});
+
 describe("fetchHeatmapBuckets history fallback", () => {
   it("encodes the history query into the path instead of a GET body", async () => {
     const calls: Array<{ method: string; path: string; parameters?: unknown }> = [];
@@ -336,7 +361,7 @@ it("checks estimated cell capacity before stepping through windows", async () =>
     entity: "sensor.example", range: { start: "2026-01-01", end: "2026-01-08" },
     bucket: { interval: "week" }, data: { max_cells: 0.5 },
   });
-  const step = vi.spyOn(Date.prototype, "setDate");
+  const step = vi.spyOn(Date.prototype, "getDay");
   try {
     const result = await fetchHeatmapBuckets({ states: {}, callWS: vi.fn() }, config, config.entities[0]!);
     expect(step).not.toHaveBeenCalled();

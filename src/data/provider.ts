@@ -116,7 +116,7 @@ async function fetchStatisticsBuckets(
 
   const response = await hass.callWS<StatisticsResponse>({
     type: "recorder/statistics_during_period",
-    start_time: range.start.toISOString(),
+    start_time: (windows[0]?.start ?? range.start).toISOString(),
     end_time: range.end.toISOString(),
     statistic_ids: [entity.entity],
     period: statisticsPeriodForInterval(config.bucket.interval),
