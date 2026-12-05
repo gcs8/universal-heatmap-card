@@ -2,19 +2,12 @@ export const CARD_TAG = "universal-heatmap-card";
 export const CARD_NAME = "Universal Heatmap Card";
 export const CARD_VERSION = "0.1.5";
 
-export type BucketInterval = "5minute" | "hour" | "day" | "week" | "month";
-export type BucketValueName =
-  | "mean"
-  | "min"
-  | "max"
-  | "last"
-  | "state"
-  | "sum"
-  | "delta"
-  | "change"
-  | "count"
-  | "percent_on"
-  | "duration_on";
+export const BUCKET_INTERVALS = ["5minute", "hour", "day", "week", "month"] as const;
+export type BucketInterval = (typeof BUCKET_INTERVALS)[number];
+export const BUCKET_VALUES = [
+  "mean", "min", "max", "last", "state", "sum", "delta", "change", "count", "percent_on", "duration_on",
+] as const;
+export type BucketValueName = (typeof BUCKET_VALUES)[number];
 
 export type DataProviderName = "auto" | "statistics" | "history";
 export type MissingMode = "empty" | "zero" | "carry_forward";
@@ -34,8 +27,8 @@ export interface HeatmapEntityConfig {
 export interface RangeConfig {
   hours?: number;
   days?: number;
-  start?: string;
-  end?: string;
+  start?: string | Date;
+  end?: string | Date;
   align?: RangeAlignment;
 }
 

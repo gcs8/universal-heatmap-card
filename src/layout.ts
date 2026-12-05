@@ -23,6 +23,7 @@ const MAX_EXACT_HOURLY_ROW_SCAN = 50_000;
 interface CardChromeState {
   loading?: boolean;
   warning?: boolean;
+  emptyGrid?: boolean;
   error?: boolean;
 }
 
@@ -180,7 +181,8 @@ export function estimateCardHeight(
   state: CardChromeState = {},
   now = new Date(),
 ): number {
-  return estimateCardChromeHeight(config, state) + estimateCanvasHeight(config, REFERENCE_CARD_WIDTH, now);
+  const canvasHeight = state.emptyGrid ? 0 : estimateCanvasHeight(config, REFERENCE_CARD_WIDTH, now);
+  return estimateCardChromeHeight(config, state) + canvasHeight;
 }
 
 export function estimateCardChromeHeight(
@@ -196,6 +198,7 @@ export function estimateCardChromeHeight(
   if (state.loading || state.warning || state.error) {
     height += 33; // Compact status row plus its margin.
   }
+  if (state.emptyGrid) return height;
   if (config.axes.show_key) {
     height += 24;
   }
@@ -213,7 +216,9 @@ export function estimateCanvasHeight(
   width = REFERENCE_CARD_WIDTH,
   now = new Date(),
 ): number {
-  const count = Math.max(1, estimateCellCount(config, now));
+  const estimate = estimateCellCount(config, now);
+  if (estimate > config.data.max_cells) return 0;
+  const count = Math.max(1, estimate);
   const cols = columnsForInterval(config.bucket.interval, count);
   const rows = estimateGridRows(config, now);
   const { cell, gap } = fitCanvasColumns({

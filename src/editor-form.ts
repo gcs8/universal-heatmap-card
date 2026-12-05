@@ -1,4 +1,4 @@
-import type { HeatmapCardConfig, HeatmapEntityConfig } from "./types";
+import { BUCKET_INTERVALS, BUCKET_VALUES, type HeatmapCardConfig, type HeatmapEntityConfig } from "./types";
 
 export interface EditorFormConfig extends Record<string, unknown> {
   schema: Array<Record<string, unknown>>;
@@ -7,20 +7,6 @@ export interface EditorFormConfig extends Record<string, unknown> {
 }
 
 export function buildEditorFormConfig(): EditorFormConfig {
-  const bucketIntervals = ["5minute", "hour", "day", "week", "month"];
-  const bucketValues = [
-    "mean",
-    "min",
-    "max",
-    "last",
-    "state",
-    "sum",
-    "delta",
-    "change",
-    "count",
-    "percent_on",
-    "duration_on",
-  ];
   const rangeAlignments = [
     { value: "day", label: "Fixed days, 00:00-23:59" },
     { value: "rolling", label: "Rolling window" },
@@ -71,8 +57,8 @@ export function buildEditorFormConfig(): EditorFormConfig {
         name: "bucket",
         title: "Bucket",
         schema: [
-          { name: "interval", selector: { select: { options: bucketIntervals } } },
-          { name: "value", selector: { select: { options: bucketValues } } },
+          { name: "interval", selector: { select: { options: [...BUCKET_INTERVALS] } } },
+          { name: "value", selector: { select: { options: [...BUCKET_VALUES] } } },
         ],
       },
       {

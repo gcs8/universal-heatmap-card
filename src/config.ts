@@ -1,5 +1,6 @@
 import { inferPresetFromEntity, presetScaleForEntity, resolvePreset } from "./presets";
 import { normalizeScaleConfig } from "./scale";
+import { BUCKET_INTERVALS, BUCKET_VALUES } from "./types";
 import type {
   DateRange,
   HassEntity,
@@ -31,6 +32,13 @@ export function normalizeConfig(
   hass?: HomeAssistant,
   activeIndex = 0,
 ): NormalizedConfig {
+  requireMapping(config, "config");
+  for (const section of [
+    "range", "bucket", "data", "missing", "scale", "layout", "navigation", "axes", "tiles", "legend", "tooltip",
+  ] as const) {
+    if (config[section] !== undefined) requireMapping(config[section], section);
+  }
+  validateScaleOptions(config.scale, "scale");
   const entities = normalizeEntities(config, hass);
   if (entities.length === 0) {
     throw new Error("Universal Heatmap Card requires entity or entities.");
@@ -48,40 +56,44 @@ export function normalizeConfig(
   const preset = resolvePreset(scalePresetName);
 
   const bucket = {
-    interval: config.bucket?.interval ?? preset.bucket.interval,
-    value: config.bucket?.value ?? preset.bucket.value,
+    interval: option("bucket.interval", config.bucket?.interval, BUCKET_INTERVALS) ?? preset.bucket.interval,
+    value: option("bucket.value", config.bucket?.value, BUCKET_VALUES) ?? preset.bucket.value,
   };
 
   const range = {
     ...preset.range,
     ...config.range,
-    align: normalizeRangeAlignment(config.range?.align),
+    start: normalizeRangeBoundary("start", config.range?.start),
+    end: normalizeRangeBoundary("end", config.range?.end),
+    align: option("range.align", config.range?.align, ["rolling", "day"]) ?? "day",
   };
-  // Validate now so a bad range (days: 0, reversed start/end, unparseable
-  // dates) throws inside setConfig, where Home Assistant renders its error
-  // card, instead of escaping later from getCardSize/getGridOptions.
+  // Home Assistant reports range errors through setConfig before asking for layout.
+  positiveNumber("range.hours", range.hours);
+  positiveNumber("range.days", range.days);
   calculateRange(range);
 
   const navigationMode =
-    config.navigation?.mode ?? (entities.length > 8 ? "dropdown" : "tabs");
+    option("navigation.mode", config.navigation?.mode, ["tabs", "arrows", "dropdown", "dots"]) ??
+    (entities.length > 8 ? "dropdown" : "tabs");
 
   return {
     title: config.title,
-    debug: config.debug ?? false,
+    debug: option("debug", config.debug, BOOLEANS) ?? false,
     entities,
     range,
     bucket,
     data: {
-      provider: config.data?.provider ?? "auto",
-      prefetch: config.data?.prefetch ?? false,
-      max_cells: config.data?.max_cells ?? DEFAULT_MAX_CELLS,
-      raw_history_hours: config.data?.raw_history_hours ?? DEFAULT_RAW_HISTORY_HOURS,
+      provider: option("data.provider", config.data?.provider, ["history", "auto", "statistics"]) ?? "auto",
+      prefetch: option("data.prefetch", config.data?.prefetch, BOOLEANS) ?? false,
+      max_cells: positiveNumber("data.max_cells", config.data?.max_cells) ?? DEFAULT_MAX_CELLS,
+      raw_history_hours:
+        positiveNumber("data.raw_history_hours", config.data?.raw_history_hours) ?? DEFAULT_RAW_HISTORY_HOURS,
       refresh_interval: normalizeRefreshInterval(config.data?.refresh_interval),
-      defer_until_visible: config.data?.defer_until_visible ?? true,
+      defer_until_visible: option("data.defer_until_visible", config.data?.defer_until_visible, BOOLEANS) ?? true,
       max_concurrent_requests: normalizeMaxConcurrent(config.data?.max_concurrent_requests),
     },
     missing: {
-      mode: config.missing?.mode ?? "empty",
+      mode: option("missing.mode", config.missing?.mode, ["empty", "zero", "carry_forward"]) ?? "empty",
     },
     scale: {
       ...presetScaleForEntity(preset, stateObj),
@@ -89,27 +101,27 @@ export function normalizeConfig(
       preset: scalePresetName,
     },
     layout: {
-      mode: config.layout?.mode ?? "auto",
-      bound_to_grid: config.layout?.bound_to_grid ?? "auto",
+      mode: option("layout.mode", config.layout?.mode, ["auto", "calendar", "day_hour", "compact"]) ?? "auto",
+      bound_to_grid: option("layout.bound_to_grid", config.layout?.bound_to_grid, BOOLEAN_OR_AUTO) ?? "auto",
     },
     navigation: {
       mode: navigationMode,
     },
     axes: {
-      show: config.axes?.show ?? true,
-      x_labels: config.axes?.x_labels ?? true,
-      y_labels: config.axes?.y_labels ?? true,
-      show_key: config.axes?.show_key ?? false,
+      show: option("axes.show", config.axes?.show, BOOLEANS) ?? true,
+      x_labels: option("axes.x_labels", config.axes?.x_labels, BOOLEANS) ?? true,
+      y_labels: option("axes.y_labels", config.axes?.y_labels, BOOLEANS) ?? true,
+      show_key: option("axes.show_key", config.axes?.show_key, BOOLEANS) ?? false,
     },
     tiles: {
-      show_values: config.tiles?.show_values ?? false,
-      show_value_toggle: config.tiles?.show_value_toggle ?? false,
+      show_values: option("tiles.show_values", config.tiles?.show_values, BOOLEANS) ?? false,
+      show_value_toggle: option("tiles.show_value_toggle", config.tiles?.show_value_toggle, BOOLEANS) ?? false,
     },
     legend: {
-      show: config.legend?.show ?? true,
+      show: option("legend.show", config.legend?.show, BOOLEANS) ?? true,
     },
     tooltip: {
-      show: config.tooltip?.show ?? true,
+      show: option("tooltip.show", config.tooltip?.show, BOOLEANS) ?? true,
     },
   };
 }
@@ -121,26 +133,70 @@ function normalizeRefreshInterval(value: number | undefined): number {
   return Math.max(0, value);
 }
 
-function normalizeRangeAlignment(value: unknown): "rolling" | "day" {
-  return value === "rolling" ? "rolling" : "day";
+const BOOLEANS = [true, false] as const;
+const BOOLEAN_OR_AUTO = [true, false, "auto"] as const;
+
+function option<const T extends string | boolean>(
+  field: string, value: unknown, allowed: readonly T[],
+): T | undefined {
+  if (value === undefined) return undefined;
+  const match = allowed.find((item) => item === value);
+  if (match === undefined) {
+    throw new Error(`${field} must be one of ${allowed.join(", ")}.`);
+  }
+  return match;
+}
+
+function requireMapping(value: unknown, field: string): void {
+  if (Object.prototype.toString.call(value) !== "[object Object]") {
+    throw new Error(`${field} must be an object.`);
+  }
+}
+
+function positiveNumber(field: string, value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    throw new Error(`${field} must be a finite positive number.`);
+  }
+  return value;
+}
+
+function normalizeRangeBoundary(field: "start" | "end", value: unknown): string | undefined {
+  if (value === undefined || (typeof value === "string" && value.trim() !== "")) return value;
+  if (value instanceof Date && Number.isFinite(value.getTime())) return value.toISOString();
+  throw new Error(`range.${field} must be a date string or a valid timestamp.`);
+}
+
+function validateScaleOptions(scale: ScaleConfig | undefined, field: string): void {
+  option(`${field}.ignore_zero`, scale?.ignore_zero, BOOLEAN_OR_AUTO);
+  option(`${field}.invert`, scale?.invert, BOOLEANS);
 }
 
 function normalizeEntities(
   config: HeatmapCardConfig,
   hass?: HomeAssistant,
 ): NormalizedEntityConfig[] {
+  if (config.entities !== undefined && !Array.isArray(config.entities)) {
+    throw new Error("entities must be an array.");
+  }
   const source = config.entities?.length
     ? config.entities
     : config.entity !== undefined
       ? [{ entity: config.entity }]
       : [];
 
-  return source.map((entry) => {
+  return source.map((entry, index) => {
+    const field = config.entities?.length ? `entities[${index}]` : "entity";
+    if (typeof entry !== "string") requireMapping(entry, field);
     const entityConfig: HeatmapEntityConfig =
       typeof entry === "string" ? { entity: entry } : entry;
-    const entityId = entityConfig?.entity;
+    const entityId = entityConfig.entity;
     if (typeof entityId !== "string" || !/^[a-z0-9_]+\.[a-z0-9_]+$/.test(entityId)) {
-      throw new Error("Each entity must be a single domain.object_id.");
+      throw new Error(`${field} must be a single domain.object_id entity ID.`);
+    }
+    if (entityConfig.scale !== undefined) {
+      requireMapping(entityConfig.scale, `${field}.scale`);
+      validateScaleOptions(entityConfig.scale, `${field}.scale`);
     }
     const stateObj = getEntityState(hass, entityId);
     const friendlyName =
@@ -246,8 +302,9 @@ function startOfNextLocalDay(date: Date): Date {
 
 function subtractLocalDays(date: Date, days: number): Date {
   const result = new Date(date);
-  result.setDate(result.getDate() - days);
-  return result;
+  const wholeDays = Math.trunc(days);
+  result.setDate(result.getDate() - wholeDays);
+  return subtractLocalHours(result, (days - wholeDays) * 24);
 }
 
 function subtractLocalHours(date: Date, hours: number): Date {

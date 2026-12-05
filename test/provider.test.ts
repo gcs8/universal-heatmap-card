@@ -283,3 +283,62 @@ describe("provider response shapes", () => {
     }
   });
 });
+
+describe("provider admission", () => {
+  it.each([
+    ["00:00", "03:00", 1, 0],
+    ["00:30", "01:30", 1, 0],
+    ["00:30", "01:30", 1.5, 0],
+    ["00:30", "01:30", 2, 2],
+  ] as const)("bounds hourly windows from %s to %s at %s cells", async (start, end, cap, expected) => {
+    const callWS = vi.fn().mockResolvedValue({});
+    const callApi = vi.fn();
+    const config = normalizeConfig({
+      entity: "sensor.example",
+      range: { start: `2026-01-01T${start}:00`, end: `2026-01-01T${end}:00` },
+      bucket: { interval: "hour" }, data: { provider: "statistics", max_cells: cap },
+    });
+    const result = await fetchHeatmapBuckets({ states: {}, callWS, callApi }, config, config.entities[0]!);
+    expect(result.buckets).toHaveLength(expected);
+    expect(callApi).not.toHaveBeenCalled();
+    if (expected === 0) {
+      expect(result.source).toBe("current");
+      expect(result.warning).toContain("data.max_cells");
+      expect(callWS).not.toHaveBeenCalled();
+    } else {
+      expect(result.warning).toBeUndefined();
+      expect(result.buckets.every((bucket) => bucket.quality === "missing")).toBe(true);
+      expect(callWS).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it.each([
+    ["statistics", "mean", "Statistics query failed."],
+    ["history", "mean", "History fallback failed."],
+    ["auto", "count", "History fallback failed."],
+    ["auto", "mean", "Statistics query failed. History fallback failed."],
+  ] as const)("uses the standard warning for %s with %s", async (provider, value, warning) => {
+    const failure = async () => { throw new Error("upstream diagnostic"); };
+    const config = normalizeConfig({
+      entity: "sensor.example", range: { hours: 2, align: "rolling" },
+      bucket: { interval: "hour", value }, data: { provider },
+    });
+    const result = await fetchHeatmapBuckets(autoHass(failure, failure), config, config.entities[0]!);
+    expect(result.warning).toBe(warning);
+  });
+});
+
+it("checks estimated cell capacity before stepping through windows", async () => {
+  const config = normalizeConfig({
+    entity: "sensor.example", range: { start: "2026-01-01", end: "2026-01-08" },
+    bucket: { interval: "week" }, data: { max_cells: 0.5 },
+  });
+  const step = vi.spyOn(Date.prototype, "setDate");
+  try {
+    const result = await fetchHeatmapBuckets({ states: {}, callWS: vi.fn() }, config, config.entities[0]!);
+    expect(step).not.toHaveBeenCalled();
+    expect(result.buckets).toEqual([]);
+  } finally {
+    step.mockRestore();
+  }
+});

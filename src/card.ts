@@ -54,7 +54,7 @@ const EDITOR_TAG = `${CARD_TAG}-editor`;
 
 interface CachedSeries {
   result: ProviderResult;
-  scale: ScaleModel;
+  scale?: ScaleModel;
   loadedAt: number;
 }
 
@@ -225,6 +225,7 @@ export class UniversalHeatmapCard extends LitElement {
     const stateObj = getEntityState(this.hass, activeEntity?.entity);
     const title = this._normalized.title ?? activeEntity?.name ?? CARD_NAME;
     const cardClass = this._shouldBoundToGrid() ? "grid-bound" : "";
+    const emptyGrid = this._hasEmptyWarning();
 
     return html`
       <ha-card class=${cardClass}>
@@ -266,10 +267,10 @@ export class UniversalHeatmapCard extends LitElement {
             ? html`<div class="status error" role="alert" title=${this._error}>${this._error}</div>`
             : nothing}
           ${this._warning
-            ? html`<div class="status warning" role="status" title=${this._warning}>${this._warning}</div>`
+            ? html`<div class="status warning" ?data-empty-grid=${emptyGrid} role="status" title=${this._warning}>${this._warning}</div>`
             : nothing}
-          ${this._normalized.axes.show_key ? this._renderAxisKey() : nothing}
-          <div class="canvas-wrap">
+          ${!emptyGrid && this._normalized.axes.show_key ? this._renderAxisKey() : nothing}
+          <div class="canvas-wrap" ?hidden=${emptyGrid}>
             <canvas
               role="img"
               tabindex="0"
@@ -386,10 +387,15 @@ export class UniversalHeatmapCard extends LitElement {
     return estimateMasonryCardSize(config, this._layoutState(), new Date());
   }
 
+  private _hasEmptyWarning(): boolean {
+    return Boolean(this._warning) && this._buckets.length === 0;
+  }
+
   private _layoutState() {
     return {
       loading: this._loading,
       warning: Boolean(this._warning),
+      emptyGrid: this._hasEmptyWarning(),
       error: Boolean(this._error),
     };
   }
@@ -553,10 +559,9 @@ export class UniversalHeatmapCard extends LitElement {
       }
       const fetchMs = this._debug ? roundMs(debugNow() - fetchStart) : 0;
       const scaleStart = this._debug ? debugNow() : 0;
-      const scale = buildScale(result.buckets, {
-        ...config.scale,
-        ...activeEntity.scale,
-      });
+      const scale = result.buckets.length
+        ? buildScale(result.buckets, { ...config.scale, ...activeEntity.scale })
+        : undefined;
       const scaleMs = this._debug ? roundMs(debugNow() - scaleStart) : 0;
       this._cache.set(cacheKey, { result, scale, loadedAt: Date.now() });
       this._buckets = result.buckets;
@@ -570,8 +575,8 @@ export class UniversalHeatmapCard extends LitElement {
         fetchMs,
         scaleMs,
         totalMs: roundMs(debugNow() - loadStart),
-        scaleMin: scale.min,
-        scaleMax: scale.max,
+        scaleMin: scale?.min,
+        scaleMax: scale?.max,
         warning: result.warning,
       });
     } catch (error) {
@@ -1496,6 +1501,10 @@ export class UniversalHeatmapCard extends LitElement {
     .status.warning {
       border-color: var(--warning-color, #f2c14e);
       color: var(--primary-text-color);
+    }
+
+    .status.warning[data-empty-grid] {
+      white-space: normal;
     }
 
     .status.error {

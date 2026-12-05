@@ -563,3 +563,22 @@ describe("rendered state and color inputs", () => {
     expect(fills[1]).toEqual(["#999999", 1]);
   });
 });
+
+it("displays the cell limit warning with an empty grid on load and cache hit", async () => {
+  const card = cardFixture();
+  const state = inside(card);
+  const { ctx } = canvasFixture(card);
+  const warning = "This heatmap exceeds data.max_cells.";
+  vi.mocked(fetchHeatmapBuckets).mockResolvedValue({ source: "current", buckets: [], warning });
+  for (let load = 0; load < 2; load++) {
+    await select(card, 0);
+    state._drawHeatmap();
+    expect(state._warning).toBe(warning);
+    expect(state._buckets).toEqual([]);
+    expect(state._renderLayout).toBeUndefined();
+    expect(state._placement).toBeUndefined();
+    expect(state._renderLegend()).toBe(nothing);
+    expect(ctx.fillRect).not.toHaveBeenCalled();
+  }
+  expect(fetchHeatmapBuckets).toHaveBeenCalledTimes(1);
+});

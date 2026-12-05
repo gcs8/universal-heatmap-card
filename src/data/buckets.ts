@@ -58,7 +58,7 @@ export function addInterval(date: Date, interval: BucketInterval): Date {
   const next = new Date(date);
   switch (interval) {
     case "5minute":
-      next.setTime(next.getTime() + 5 * 60_000 )
+      next.setTime(next.getTime() + 5 * 60_000);
       return next;
     case "hour":
       // Advance by an absolute elapsed hour so DST transitions keep every
@@ -75,20 +75,27 @@ export function addInterval(date: Date, interval: BucketInterval): Date {
       next.setMonth(next.getMonth() + 1);
       return next;
     default:
-      return next;
+      throw new Error("Unsupported bucket.interval.");
   }
 }
 
+export function generateBucketWindows(range: DateRange, interval: BucketInterval): BucketWindow[];
+export function generateBucketWindows(range: DateRange, interval: BucketInterval, maxCells: number): BucketWindow[] | null;
 export function generateBucketWindows(
   range: DateRange,
   interval: BucketInterval,
-): BucketWindow[] {
+  maxCells = Infinity,
+): BucketWindow[] | null {
   const windows: BucketWindow[] = [];
   let cursor = alignStart(range.start, interval);
 
   while (cursor < range.end) {
     const next = addInterval(cursor, interval);
+    if (!Number.isFinite(next.getTime()) || next.getTime() <= cursor.getTime()) {
+      throw new Error("Bucket windows must advance to a later date.");
+    }
     if (next > range.start) {
+      if (windows.length + 1 > maxCells) return null;
       windows.push({ start: new Date(cursor), end: new Date(next) });
     }
     cursor = next;
