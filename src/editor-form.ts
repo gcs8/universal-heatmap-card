@@ -140,7 +140,7 @@ export function buildEditorFormConfig(): EditorFormConfig {
         show_value_toggle: "Show value toggle on card",
         align: "Alignment",
       };
-      return schema.name ? labels[schema.name] : undefined;
+      return schema.name && Object.hasOwn(labels, schema.name) ? labels[schema.name] : undefined;
     },
     computeHelper: (schema: { name?: string }) => {
       const helpers: Record<string, string> = {
@@ -165,7 +165,7 @@ export function buildEditorFormConfig(): EditorFormConfig {
         sensitivity: "Higher values exaggerate close differences; lower values soften peaky data.",
         outlier_clip: "Percentile trim for auto-range scaling. Leave empty for full observed range.",
       };
-      return schema.name ? helpers[schema.name] : undefined;
+      return schema.name && Object.hasOwn(helpers, schema.name) ? helpers[schema.name] : undefined;
     },
   };
 }

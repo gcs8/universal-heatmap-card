@@ -141,3 +141,9 @@ describe("editor form", () => {
     expect(config.entities).toEqual(["sensor.one"]);
   });
 });
+
+it.each(["toString", "constructor", "__proto__"])("looks up only defined form labels and helpers for %s", (name) => {
+  const form = buildEditorFormConfig();
+  expect(form.computeLabel({ name })).toBeUndefined();
+  expect(form.computeHelper({ name })).toBeUndefined();
+});

@@ -249,3 +249,37 @@ describe("fetchHeatmapBuckets automatic provider diagnostics", () => {
     expect(result.warning).not.toContain("do-not-expose");
   });
 });
+
+describe("provider response shapes", () => {
+  it.each(["sensor.example_power", "toString", "constructor", "__proto__"])("reads only own statistics arrays for %s", async (entity) => {
+    const config = autoConfig();
+    config.data.provider = "statistics";
+    const rows = [{ start: new Date(Date.now() - 30 * 60_000).toISOString(), mean: 9 }];
+    const read = (response: unknown) => fetchHeatmapBuckets(
+      autoHass(async () => response), config, { name: entity, entity },
+    );
+    const inherited = await read(Object.create({ [entity]: rows }));
+    expect(inherited.warning).toBeUndefined();
+    expect(inherited.buckets.every((bucket) => bucket.value === null)).toBe(true);
+    const own = await read({ [entity]: rows });
+    expect(own.buckets.some((bucket) => bucket.value === 9)).toBe(true);
+  });
+
+  it("reports malformed statistics and history response shapes", async () => {
+    const config = autoConfig();
+    const entity = config.entities[0]!;
+    config.data.provider = "statistics";
+    for (const response of [null, "statistics", [], { [entity.entity]: {} }]) {
+      const result = await fetchHeatmapBuckets(autoHass(async () => response), config, entity);
+      expect(result.warning).toBe("Invalid statistics response.");
+      expect(result.buckets.every((bucket) => bucket.value === null)).toBe(true);
+    }
+    config.data.provider = "history";
+    for (const response of [null, "history", {}, [{}]]) {
+      const hass = historyHass(() => {}, response as HistoryStateRow[][]);
+      const result = await fetchHeatmapBuckets(hass, config, entity);
+      expect(result.warning).toBe("Invalid history response.");
+      expect(result.buckets.every((bucket) => bucket.value === null)).toBe(true);
+    }
+  });
+});

@@ -305,3 +305,44 @@ describe("temperature preset in Celsius", () => {
     expect(distinct(withCelsius)).toBe(buckets.length);
   });
 });
+
+describe("canonical scale colors", () => {
+  it("requires finite explicit bounds when building a scale directly", () => {
+    for (const bound of [NaN, Infinity, -Infinity]) {
+      expect(() => buildScale([], { min: bound })).toThrow("scale.min");
+      expect(() => buildScale([], { max: bound })).toThrow("scale.max");
+    }
+  });
+
+  it("interpolates RGB and shorthand hex using the same channels", () => {
+    const scale = buildScale([], { stops: [
+      { value: 0, color: "rgb(255,0, 0)" }, { value: 1, color: "#00F" },
+    ] });
+    expect(scale.stops.map((stop) => stop.color)).toEqual(["#ff0000", "#0000ff"]);
+    expect(legendGradient(scale, 3)).toBe("rgb(255, 0, 0) 0%, rgb(128, 0, 128) 50%, rgb(0, 0, 255) 100%");
+  });
+
+  it("uses canonical colors for single, outside-range and interpolated samples", () => {
+    const scale = buildScale([], { min: 0, max: 10 });
+    for (const color of [null, 0, "fff", "rgb(1, 2, 300)"]) {
+      const stop = { value: 3, color: color as string };
+      const single = { ...scale, stops: [stop] };
+      expect(legendGradient(single, 2)).toBe("#999999 0%, #999999 100%");
+      const pair = { ...scale, stops: [stop, { ...stop, value: 7 }] };
+      for (const value of [0, 5, 10]) expect(colorForValue(value, pair)).toBe("#999999");
+      expect(() => buildScale([], { stops: [stop] })).toThrow("scale.stops");
+    }
+    for (const value of [null, NaN, Infinity]) expect(colorForValue(value, scale)).toBe("#7f7f7f");
+  });
+
+  it("keeps relative stops, absolute interpolation and sensitivity finite across both extrema", () => {
+    const min = -Number.MAX_VALUE;
+    const max = Number.MAX_VALUE;
+    const relative = buildScale([], { min, max });
+    expect(relative.stops.map((stop) => stop.value)).toEqual([min, 0, max]);
+    const scale = buildScale([], { min, max, sensitivity: 0.5, stops: [
+      { value: min, color: "#000" }, { value: max, color: "#fff" },
+    ] });
+    expect(legendGradient(scale, 3)).toBe("rgb(64, 64, 64) 0%, rgb(128, 128, 128) 50%, rgb(191, 191, 191) 100%");
+  });
+});

@@ -1,5 +1,5 @@
 import { css, html, LitElement, nothing, type PropertyValues } from "lit";
-import { normalizeConfig } from "./config";
+import { getEntityState, normalizeConfig } from "./config";
 import { cellValueFontSize, cellValueFractionDigits } from "./cell-values";
 import { fetchHeatmapBuckets } from "./data/provider";
 import { heatmapRequestQueueState, scheduleHeatmapRequest } from "./data/request-queue";
@@ -26,7 +26,7 @@ import {
   SECTION_MIN_COLUMNS,
   SECTION_MIN_ROWS,
 } from "./layout";
-import { buildScale, colorForValue, formatValue, legendGradient } from "./scale";
+import { buildScale, colorForValue, formatValue, legendGradient, parseColor } from "./scale";
 import {
   axisLabelsForInterval,
   fiveMinuteElapsedTicks,
@@ -222,7 +222,7 @@ export class UniversalHeatmapCard extends LitElement {
     }
 
     const activeEntity = this._normalized.entities[this._activeIndex];
-    const stateObj = activeEntity ? this.hass?.states[activeEntity.entity] : undefined;
+    const stateObj = getEntityState(this.hass, activeEntity?.entity);
     const title = this._normalized.title ?? activeEntity?.name ?? CARD_NAME;
     const cardClass = this._shouldBoundToGrid() ? "grid-bound" : "";
 
@@ -776,8 +776,11 @@ export class UniversalHeatmapCard extends LitElement {
       const x = layout.gridX + cell.col * (layout.cell + layout.gap) + cell.slot * cellWidth;
       const y = layout.gridY + cell.row * (layout.cell + layout.gap);
       const fill = colorForValue(bucket.value, this._scale!);
+      const missing = !Number.isFinite(bucket.value);
+      if (missing) ctx.globalAlpha = 0.22;
       ctx.fillStyle = fill;
       ctx.fillRect(x, y, cellWidth, layout.cell);
+      if (missing) ctx.globalAlpha = 1;
 
       if (bucket.quality === "carried") {
         ctx.fillStyle = "rgba(255, 255, 255, 0.34)";
@@ -924,39 +927,13 @@ export class UniversalHeatmapCard extends LitElement {
   }
 
   private _cellTextColor(fill: string): "#111827" | "#ffffff" {
-    const rgb = this._parseColor(fill);
+    const rgb = parseColor(fill);
     if (!rgb) {
       return "#ffffff";
     }
 
     const luminance = (0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b) / 255;
     return luminance > 0.62 ? "#111827" : "#ffffff";
-  }
-
-  private _parseColor(color: string): { r: number; g: number; b: number } | undefined {
-    const rgb = /^rgba?\((\d+),\s*(\d+),\s*(\d+)/i.exec(color);
-    if (rgb) {
-      const [, r = "0", g = "0", b = "0"] = rgb;
-      return {
-        r: Number(r),
-        g: Number(g),
-        b: Number(b),
-      };
-    }
-
-    const hex = color.replace("#", "").trim();
-    const normalized = hex.length === 3
-      ? hex.split("").map((char) => `${char}${char}`).join("")
-      : hex;
-    if (!/^[0-9a-fA-F]{6}$/.test(normalized)) {
-      return undefined;
-    }
-
-    return {
-      r: Number.parseInt(normalized.slice(0, 2), 16),
-      g: Number.parseInt(normalized.slice(2, 4), 16),
-      b: Number.parseInt(normalized.slice(4, 6), 16),
-    };
   }
 
   private _boundedCanvasHeight(): number | undefined {
@@ -1685,7 +1662,7 @@ class UniversalHeatmapCardEditor extends LitElement {
   }
 
   private _defaultEntityName(entityId: string): string {
-    const stateObj = this.hass?.states[entityId];
+    const stateObj = getEntityState(this.hass, entityId);
     if (stateObj && this.hass?.formatEntityName) {
       return this.hass.formatEntityName(stateObj);
     }

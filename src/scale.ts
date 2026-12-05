@@ -6,7 +6,36 @@ const DEFAULT_STOPS: ColorStop[] = [
   { value: 1, color: "#f6c85f" },
 ];
 
-export function buildScale(buckets: BucketValue[], config: ScaleConfig): ScaleModel {
+const FALLBACK_COLOR = "#999999";
+
+export function normalizeScaleConfig(scale: ScaleConfig): ScaleConfig {
+  for (const bound of ["min", "max"] as const) {
+    if (scale[bound] !== undefined && !Number.isFinite(scale[bound])) {
+      throw new Error(`scale.${bound} must be a finite number.`);
+    }
+  }
+  if (scale.stops === undefined) {
+    return scale;
+  }
+  if (!Array.isArray(scale.stops)) {
+    throw new Error("scale.stops must be an array.");
+  }
+
+  const stops = Array.from(scale.stops, (stop) => {
+    if (!stop || typeof stop !== "object" || Array.isArray(stop) || !Number.isFinite(stop.value)) {
+      throw new Error("Each scale.stops entry must have a finite numeric value.");
+    }
+    const color = canonicalColor(stop.color);
+    if (!color) {
+      throw new Error("Each scale.stops color must be #rgb, #rrggbb or rgb(r, g, b).");
+    }
+    return { ...stop, value: stop.value, color };
+  });
+  return { ...scale, stops };
+}
+
+export function buildScale(buckets: BucketValue[], options: ScaleConfig): ScaleModel {
+  const config = normalizeScaleConfig(options);
   const allValues = buckets
     .map((bucket) => bucket.value)
     .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
@@ -42,17 +71,17 @@ export function buildScale(buckets: BucketValue[], config: ScaleConfig): ScaleMo
 
 export function colorForValue(value: number | null, scale: ScaleModel): string {
   if (value === null || !Number.isFinite(value)) {
-    return "rgba(127, 127, 127, 0.22)";
+    return "#7f7f7f";
   }
 
   const clipped = valueToSensitiveScaleValue(value, scale);
   const stops = scale.stops;
 
   if (stops.length === 0) {
-    return "#999999";
+    return FALLBACK_COLOR;
   }
   if (stops.length === 1) {
-    return stops[0]?.color ?? "#999999";
+    return canonicalColor(stops[0]?.color) ?? FALLBACK_COLOR;
   }
 
   for (let index = 0; index < stops.length - 1; index += 1) {
@@ -62,24 +91,22 @@ export function colorForValue(value: number | null, scale: ScaleModel): string {
       continue;
     }
     if (clipped >= left.value && clipped <= right.value) {
-      const span = right.value - left.value || 1;
-      const t = (clipped - left.value) / span;
+      const t = positionInRange(clipped, left.value, right.value);
       return interpolateColor(left.color, right.color, t);
     }
   }
 
   if (clipped < (stops[0]?.value ?? scale.min)) {
-    return stops[0]?.color ?? "#999999";
+    return canonicalColor(stops[0]?.color) ?? FALLBACK_COLOR;
   }
-  return stops[stops.length - 1]?.color ?? "#999999";
+  return canonicalColor(stops.at(-1)?.color) ?? FALLBACK_COLOR;
 }
 
 export function legendGradient(scale: ScaleModel, samples = 18): string {
-  const span = scale.max - scale.min || 1;
   const count = Math.max(2, samples);
   return Array.from({ length: count }, (_unused, index) => {
     const position = index / (count - 1);
-    const value = scale.min + span * position;
+    const value = valueAtPosition(scale.min, scale.max, position);
     return `${colorForValue(value, scale)} ${position * 100}%`;
   }).join(", ");
 }
@@ -165,7 +192,7 @@ function normalizeStops(
   const useRelativeStops = stops.every((stop) => stop.value >= 0 && stop.value <= 1);
   const normalized = stops.map((stop) => {
     if (useRelativeStops) {
-      return { ...stop, value: min + stop.value * (max - min) };
+      return { ...stop, value: valueAtPosition(min, max, stop.value) };
     }
 
     return stop;
@@ -255,19 +282,36 @@ function normalizeSensitivity(sensitivity: number | undefined): number {
   return clamp(sensitivity, 0.1, 5);
 }
 
+function valueAtPosition(min: number, max: number, position: number): number {
+  if (position === 0) return min;
+  if (position === 1) return max;
+  const span = max - min;
+  return Number.isFinite(span)
+    ? min + position * span
+    : min * (1 - position) + max * position;
+}
+
+function positionInRange(value: number, min: number, max: number): number {
+  if (min === max) return 0;
+  const span = max - min;
+  // Halving both differences preserves the fraction across opposite finite extrema.
+  return Number.isFinite(span)
+    ? (value - min) / span
+    : (value / 2 - min / 2) / (max / 2 - min / 2);
+}
+
 function valueToSensitiveScaleValue(value: number, scale: ScaleModel): number {
-  const span = scale.max - scale.min || 1;
   const clipped = clamp(value, scale.min, scale.max);
-  const position = (clipped - scale.min) / span;
+  const position = positionInRange(clipped, scale.min, scale.max);
   const sensitivePosition = clamp(0.5 + (position - 0.5) * scale.sensitivity, 0, 1);
-  return scale.min + sensitivePosition * span;
+  return valueAtPosition(scale.min, scale.max, sensitivePosition);
 }
 
 function interpolateColor(left: string, right: string, t: number): string {
-  const a = hexToRgb(left);
-  const b = hexToRgb(right);
-  if (!a || !b) {
-    return t < 0.5 ? left : right;
+  const a = parseColor(left);
+  const b = parseColor(right);
+  if (!a || !b || !Number.isFinite(t)) {
+    return FALLBACK_COLOR;
   }
 
   const r = Math.round(a.r + (b.r - a.r) * t);
@@ -276,25 +320,38 @@ function interpolateColor(left: string, right: string, t: number): string {
   return `rgb(${r}, ${g}, ${blue})`;
 }
 
-function hexToRgb(hex: string): { r: number; g: number; b: number } | null {
-  const clean = hex.replace("#", "").trim();
-  const expanded =
-    clean.length === 3
-      ? clean
-          .split("")
-          .map((char) => `${char}${char}`)
-          .join("")
-      : clean;
+interface Rgb {
+  r: number;
+  g: number;
+  b: number;
+}
 
-  if (!/^[0-9a-fA-F]{6}$/.test(expanded)) {
-    return null;
-  }
+function hexToRgb(hex: unknown): Rgb | null {
+  if (typeof hex !== "string" || !/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(hex)) return null;
+  const digits = hex.slice(1);
+  const expanded = digits.length === 3
+    ? digits.split("").map((digit) => digit + digit).join("")
+    : digits;
+  const value = Number.parseInt(expanded, 16);
+  return { r: value >> 16, g: (value >> 8) & 255, b: value & 255 };
+}
 
-  return {
-    r: Number.parseInt(expanded.slice(0, 2), 16),
-    g: Number.parseInt(expanded.slice(2, 4), 16),
-    b: Number.parseInt(expanded.slice(4, 6), 16),
-  };
+export function parseColor(color: unknown): Rgb | null {
+  if (typeof color !== "string") return null;
+  if (color.startsWith("#")) return hexToRgb(color);
+  const match = /^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/i.exec(color);
+  if (!match) return null;
+  const r = Number(match[1]);
+  const g = Number(match[2]);
+  const b = Number(match[3]);
+  return r <= 255 && g <= 255 && b <= 255 ? { r, g, b } : null;
+}
+
+function canonicalColor(color: unknown): string | null {
+  const rgb = parseColor(color);
+  if (!rgb) return null;
+  const channels = [rgb.r, rgb.g, rgb.b].map((channel) => channel.toString(16).padStart(2, "0"));
+  return `#${channels.join("")}`;
 }
 
 function clamp(value: number, min: number, max: number): number {

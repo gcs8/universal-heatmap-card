@@ -5,7 +5,7 @@ import { estimateCanvasHeight } from "../src/layout";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetHeatmapRequestQueueForTests, scheduleHeatmapRequest } from "../src/data/request-queue";
 import { buildScale } from "../src/scale";
-import type { BucketValue, HeatmapRenderLayout, NormalizedConfig, ProviderResult, ScaleModel, TooltipState } from "../src/types";
+import type { BucketValue, HeatmapRenderLayout, HomeAssistant, NormalizedConfig, ProviderResult, ScaleModel, TooltipState } from "../src/types";
 
 vi.mock("../src/data/provider", () => ({ fetchHeatmapBuckets: vi.fn() }));
 const { fetchHeatmapBuckets } = await import("../src/data/provider");
@@ -16,6 +16,7 @@ const { UniversalHeatmapCard } = await import("../src/card");
 
 type Card = InstanceType<typeof UniversalHeatmapCard>;
 interface Internals {
+  render(): unknown;
   _normalized: NormalizedConfig;
   _activeIndex: number;
   _buckets: BucketValue[];
@@ -85,6 +86,7 @@ function canvasFixture(card: Card, width = 640) {
   const state = inside(card);
   const wrap = { clientWidth: width };
   const ctx = {
+    globalAlpha: 1, fillStyle: "",
     setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(),
     strokeText: vi.fn(),
     save: vi.fn(), restore: vi.fn(), fillText: vi.fn(), beginPath: vi.fn(),
@@ -516,5 +518,48 @@ describe("card geometry and resize lifecycle", () => {
     } as unknown as MouseEvent);
     expect(state._tooltip?.bucket).toBe(state._buckets[20]);
     expect(state._tooltip?.x).toBe(Math.min(logicalX * factor + 12, layout.width * factor - 160));
+  });
+});
+
+describe("rendered state and color inputs", () => {
+  it("formats only own state entries for the active entity and editor names", () => {
+    const card = cardFixture();
+    const entity = "sensor.a";
+    const sample = { entity_id: entity, state: "1", attributes: {} };
+    const states = Object.create({ [entity]: sample });
+    const formatEntityState = vi.fn(() => "1");
+    const formatEntityName = vi.fn(() => "Sample");
+    card.hass = { states, callWS: vi.fn(), formatEntityState, formatEntityName };
+    const Editor = customElements.get("universal-heatmap-card-editor")!;
+    const editor = new Editor() as HTMLElement & {
+      hass: HomeAssistant;
+      _defaultEntityName(id: string): string;
+    };
+    editor.hass = card.hass;
+
+    inside(card).render();
+    expect(formatEntityState).not.toHaveBeenCalled();
+    for (const id of [entity, "constructor", "toString", "__proto__"]) {
+      expect(editor._defaultEntityName(id)).toBe(id);
+    }
+    expect(formatEntityName).not.toHaveBeenCalled();
+
+    states[entity] = sample;
+    inside(card).render();
+    expect(formatEntityState).toHaveBeenCalledWith(sample);
+    expect(editor._defaultEntityName(entity)).toBe("Sample");
+  });
+
+  it("draws canonical cell colors and limits missing opacity to its cell", () => {
+    const card = cardFixture();
+    const state = inside(card);
+    const { ctx } = canvasFixture(card);
+    state._buckets[0]!.value = null;
+    state._scale!.stops = [{ value: 0, color: "gray" }];
+    const fills: Array<[string, number]> = [];
+    ctx.fillRect.mockImplementation(() => fills.push([ctx.fillStyle, ctx.globalAlpha]));
+    state._drawHeatmap();
+    expect(fills[0]).toEqual(["#7f7f7f", 0.22]);
+    expect(fills[1]).toEqual(["#999999", 1]);
   });
 });
