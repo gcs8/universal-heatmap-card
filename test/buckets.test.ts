@@ -61,6 +61,34 @@ describe("historyRowsToBuckets", () => {
     expect(buckets[0]?.value).toBe(expected);
   });
 
+  it("keeps boundaries, input-order sums and stable timestamp ties for unordered history", () => {
+    const windows = [100, 300].map((start) => ({ start: new Date(start), end: new Date(start + 100) }));
+    const samples = [[199, 10], [300, 5], [100, 4], [100, 6], [200, 999], [199, 8], [400, 999]] as const;
+    const rows = samples.map(([time, value], i) => ({
+      last_updated: i % 2 ? new Date(time).toISOString() : time,
+      state: String(value),
+    }));
+    const expected = {
+      mean: [7, 5], min: [4, 5], max: [10, 5], last: [8, 5], state: [8, 5],
+      sum: [28, 5], delta: [4, -3], change: [4, -3], count: [4, 1],
+      percent_on: [null, null], duration_on: [null, null],
+    };
+    for (const metric of Object.keys(expected) as Array<keyof typeof expected>) {
+      expect(historyRowsToBuckets(windows, rows, metric, "empty").map((bucket) => bucket.value)).toEqual(expected[metric]);
+    }
+  });
+
+  it("preserves arrival-order floating-point sums across unordered timestamps", () => {
+    const windows = [{ start: new Date(100), end: new Date(200) }];
+    const rows = [
+      { state: "1e20", last_updated: 130 },
+      { state: "-1e20", last_updated: 100 },
+      { state: "1", last_updated: 111 },
+    ];
+    expect(historyRowsToBuckets(windows, rows, "sum", "empty")[0]?.value).toBe(1);
+    expect(historyRowsToBuckets(windows, rows, "mean", "empty")[0]?.value).toBe(1 / 3);
+  });
+
   it("aggregates raw numeric history", () => {
     const windows = generateBucketWindows(
       {

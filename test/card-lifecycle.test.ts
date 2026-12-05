@@ -115,6 +115,74 @@ function canvasFixture(card: Card, width = 640) {
   return { wrap, ctx, canvas };
 }
 
+describe("card update filtering", () => {
+  it("keeps unrelated updates idle and admits entity, locale and expiry changes", async () => {
+    const card = new UniversalHeatmapCard();
+    const makeEntity = (id: string) => ({ entity_id: id, state: "1", attributes: {} });
+    const a = makeEntity("sensor.a");
+    const b = makeEntity("sensor.b");
+    const hass = { states: { "sensor.a": a, "sensor.b": b }, callWS: vi.fn() };
+    card.hass = hass;
+    vi.mocked(fetchHeatmapBuckets).mockResolvedValue(result(1));
+    card.setConfig({ entities: ["sensor.a", "sensor.b"] });
+    await tick();
+    // Exercise Lit's own scheduling, without mounting a DOM in the Node host.
+    const schedule = vi.spyOn(card, "requestUpdate");
+    card.hass = { ...hass, states: { ...hass.states, "sensor.other": makeEntity("sensor.other") } };
+    expect(schedule).not.toHaveBeenCalled();
+    expect(card.hass?.states["sensor.other"]?.entity_id).toBe("sensor.other");
+    card.hass = { ...hass, states: { ...hass.states, "sensor.b": { ...b, state: "2" } } };
+    expect(schedule).toHaveBeenCalled();
+    schedule.mockClear();
+    card.hass = { ...card.hass, locale: { language: "fr" } };
+    expect(schedule).toHaveBeenCalled();
+    schedule.mockClear();
+    for (const entry of inside(card)._cache.values()) entry.loadedAt = 0;
+    card.hass = { ...card.hass };
+    expect(schedule).toHaveBeenCalled();
+  });
+
+  it("revokes an obsolete request when the replacement config arrives without hass", async () => {
+    const card = new UniversalHeatmapCard();
+    card.hass = { states: {}, callWS: vi.fn() };
+    const old = deferred<ProviderResult>();
+    vi.mocked(fetchHeatmapBuckets).mockReturnValueOnce(old.promise);
+    card.setConfig({ entity: "sensor.a" });
+    await tick();
+    card.hass = undefined;
+    card.setConfig({ entity: "sensor.b" });
+    old.resolve(result(1));
+    await tick();
+    expect(inside(card)._cache.size).toBe(0);
+    expect(inside(card)._buckets).toEqual([]);
+    expect(inside(card)._loading).toBe(false);
+  });
+
+  it("reuses fresh and pending loads through visual edits and bounds stored series", async () => {
+    const card = new UniversalHeatmapCard();
+    card.hass = { states: {}, callWS: vi.fn() };
+    const first = deferred<ProviderResult>();
+    vi.mocked(fetchHeatmapBuckets).mockReturnValueOnce(first.promise).mockResolvedValue(result(2));
+    const config = { entity: "sensor.a", data: { refresh_interval: 0 } };
+    card.setConfig(config);
+    await tick();
+    card.setConfig({ ...config, title: "New title" });
+    first.resolve(result(1));
+    await tick();
+    card.setConfig({ ...config, tiles: { show_values: true } });
+    expect(fetchHeatmapBuckets).toHaveBeenCalledTimes(1);
+    expect(inside(card)._buckets[0]?.value).toBe(1);
+    for (let i = 0; i < 65; i++) {
+      card.setConfig({ ...config, entity: `sensor.series_${i}` });
+      await tick();
+    }
+    expect(inside(card)._cache.size).toBeLessThanOrEqual(64);
+    card.setConfig(config);
+    await tick();
+    expect(fetchHeatmapBuckets).toHaveBeenCalledTimes(67);
+  });
+});
+
 describe("card load ownership", () => {
   function expectEmptyDisplay(state: Internals) {
     expect(state._buckets).toEqual([]);
@@ -379,6 +447,53 @@ describe("card load ownership", () => {
     await select(card, 0);
     expect(inside(card)._error).toBeUndefined();
     expect(inside(card)._buckets[0]?.value).toBe(42);
+  });
+
+  it("updates on locale, formatEntityName, and formatEntityState changes while skipping unrelated hass pushes", async () => {
+    const card = cardFixture();
+    const state = inside(card);
+    state._normalized.data.refresh_interval = 300;
+    const entityState = { entity_id: "sensor.a", state: "21", attributes: { friendly_name: "A" } };
+    const locale = { language: "en-US", number_format: "language" };
+    const formatEntityName = vi.fn(() => "Name 1");
+    const formatEntityState = vi.fn(() => "21.0");
+    const baseHass = {
+      states: { "sensor.a": entityState },
+      callWS: vi.fn(),
+      locale,
+      formatEntityName,
+      formatEntityState,
+    };
+    card.hass = baseHass;
+    vi.mocked(fetchHeatmapBuckets).mockResolvedValue(result(21));
+    await select(card, 0);
+
+    const requestUpdate = vi.spyOn(card, "requestUpdate");
+    requestUpdate.mockClear();
+
+    // Unrelated entity state push shares locale and formatter references -> skipped.
+    card.hass = {
+      ...baseHass,
+      states: { "sensor.a": entityState, "sensor.unrelated": { entity_id: "sensor.unrelated", state: "1", attributes: {} } },
+    };
+    expect(requestUpdate).not.toHaveBeenCalled();
+
+    // Changing formatEntityName schedules an update.
+    const nextNameFormatter = vi.fn(() => "Name 2");
+    card.hass = { ...card.hass, formatEntityName: nextNameFormatter };
+    expect(requestUpdate).toHaveBeenCalledTimes(1);
+
+    // Changing formatEntityState schedules an update.
+    const nextStateFormatter = vi.fn(() => "21.00");
+    card.hass = { ...card.hass, formatEntityState: nextStateFormatter };
+    expect(requestUpdate).toHaveBeenCalledTimes(2);
+
+    // Changing locale object (e.g. number_format) schedules an update.
+    card.hass = {
+      ...card.hass,
+      locale: { language: "en-US", number_format: "comma_decimal" } as NonNullable<Card["hass"]>["locale"],
+    };
+    expect(requestUpdate).toHaveBeenCalledTimes(3);
   });
 });
 
@@ -877,6 +992,23 @@ describe("card geometry and resize lifecycle", () => {
       expect(x! + w!).toBeLessThanOrEqual(layout.width);
       expect(y! + h!).toBeLessThanOrEqual(layout.height);
     }
+  });
+
+  it("retains the tooltip when both the bucket and rounded position are unchanged", () => {
+    const card = cardFixture();
+    canvasFixture(card);
+    const state = inside(card);
+    state._drawHeatmap();
+    const layout = state._renderLayout!;
+    const event = {
+      currentTarget: { getBoundingClientRect: () => ({ left: 0, top: 0, width: layout.width, height: layout.height }) },
+      clientX: layout.gridX + 1, clientY: layout.gridY + 1,
+    };
+    state._handleCanvasMove(event as unknown as MouseEvent);
+    const tooltip = state._tooltip;
+    expect(tooltip?.bucket).toBe(state._buckets[0]);
+    state._handleCanvasMove({ ...event, clientX: event.clientX + 0.2 } as unknown as MouseEvent);
+    expect(state._tooltip).toBe(tooltip);
   });
 
   it("anchors first, middle and final hourly ticks to the named column", () => {

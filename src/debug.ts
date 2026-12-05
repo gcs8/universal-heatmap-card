@@ -29,14 +29,14 @@ export function roundMs(value: number): number {
 export function debugLog(
   enabled: boolean,
   message: string,
-  details?: Record<string, unknown>,
+  details?: Record<string, unknown> | (() => Record<string, unknown>),
 ): void {
   if (!enabled) {
     return;
   }
 
   if (details) {
-    console.debug(`[Universal Heatmap Card] ${message}`, details);
+    console.debug(`[Universal Heatmap Card] ${message}`, typeof details === "function" ? details() : details);
     return;
   }
   console.debug(`[Universal Heatmap Card] ${message}`);

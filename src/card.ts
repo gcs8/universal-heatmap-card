@@ -78,18 +78,45 @@ class StaleHeatmapLoadError extends Error {
 
 export class UniversalHeatmapCard extends LitElement {
   static override properties = {
-    hass: { attribute: false },
+    hass: { attribute: false, noAccessor: true },
     _activeIndex: { state: true },
     _buckets: { state: true },
     _error: { state: true },
     _loading: { state: true },
-    _normalized: { state: true },
+    _config: { state: true, hasChanged: () => true },
     _tileValuesOverride: { state: true },
     _tooltip: { state: true },
     _warning: { state: true },
   };
 
-  hass?: HomeAssistant;
+  private _hass?: HomeAssistant;
+
+  get hass(): HomeAssistant | undefined {
+    return this._hass;
+  }
+
+  set hass(next: HomeAssistant | undefined) {
+    const previous = this._hass;
+    this._hass = next;
+    if (previous === next) return;
+    const config = this._normalized;
+    const cached = this._displayedSeriesKey ? this._cache.get(this._displayedSeriesKey) : undefined;
+    const backoff = this._displayedSeriesKey ? this._warningBackoff.get(this._displayedSeriesKey) : undefined;
+    const freshOrBackedOff =
+      (cached !== undefined && this._isCacheFresh(cached, config?.data.refresh_interval ?? 0)) ||
+      (backoff !== undefined && Date.now() < backoff.retryAfter);
+    if (
+      !config || !previous || !next ||
+      previous.locale !== next.locale ||
+      previous.formatEntityState !== next.formatEntityState ||
+      previous.formatEntityName !== next.formatEntityName ||
+      config.entities.some(({ entity }) => getEntityState(previous, entity) !== getEntityState(next, entity)) ||
+      (!this._inFlightKey && !freshOrBackedOff)
+    ) {
+      this.requestUpdate("hass", previous);
+    }
+  }
+
   private _config?: HeatmapCardConfig;
   private _normalized?: NormalizedConfig;
   private _activeIndex = 0;
@@ -115,9 +142,14 @@ export class UniversalHeatmapCard extends LitElement {
   private _placement?: GridPlacement;
   private _drawPendingForWidth = false;
   private _lastDrawnLocale?: string;
+  private _summary?: { buckets: BucketValue[]; scale: ScaleModel; locale?: string; template: ReturnType<typeof html> };
+  private _legend?: { scale: ScaleModel; gradient: string };
+  private _tooltipLocale?: string;
   private _cellFormatCache = new Map<string, Intl.NumberFormat>();
 
   setConfig(config: HeatmapCardConfig): void {
+    // Home Assistant expects invalid configs to throw synchronously and may ask
+    // for grid dimensions before Lit runs its first update.
     let normalized = normalizeConfig(config, this.hass, this._activeIndex);
     const previousEntity = this._normalized?.entities[this._activeIndex]?.entity;
     const resolvedIndex = this._resolveActiveIndex(normalized, previousEntity);
@@ -130,23 +162,25 @@ export class UniversalHeatmapCard extends LitElement {
     this._normalized = normalized;
     this._activeIndex = resolvedIndex;
     this._debug = isDebugEnabled(config);
-    this._cache.clear();
     this._warningBackoff.clear();
-    this._inFlightKey = undefined;
-    this._loadSeq += 1;
     this._tileValuesOverride = undefined;
     this._tooltip = undefined;
-    debugLog(this._debug, "config applied", {
-      entityCount: this._normalized.entities.length,
-      bucket: this._normalized.bucket,
-      range: this._normalized.range,
-      boundToGrid: this._normalized.layout.bound_to_grid,
-      refreshInterval: this._normalized.data.refresh_interval,
-      deferUntilVisible: this._normalized.data.defer_until_visible,
-      maxConcurrentRequests: this._normalized.data.max_concurrent_requests,
-    });
+    debugLog(this._debug, "config applied", () => ({
+      entityCount: normalized.entities.length,
+      bucket: normalized.bucket,
+      range: normalized.range,
+      boundToGrid: normalized.layout.bound_to_grid,
+      refreshInterval: normalized.data.refresh_interval,
+      deferUntilVisible: normalized.data.defer_until_visible,
+      maxConcurrentRequests: normalized.data.max_concurrent_requests,
+    }));
     if (this.hass) {
       this._requestActiveSeriesLoad();
+    } else if (this._inFlightKey) {
+      // There is no replacement load to revoke the previous configuration.
+      this._loadSeq += 1;
+      this._inFlightKey = undefined;
+      this._loading = false;
     }
   }
 
@@ -218,16 +252,16 @@ export class UniversalHeatmapCard extends LitElement {
     return document.createElement(EDITOR_TAG);
   }
 
-  protected override updated(changed: PropertyValues): void {
-    if (
-      this._config &&
-      (changed.has("hass") || changed.has("_activeIndex"))
-    ) {
+  protected override willUpdate(changed: PropertyValues): void {
+    if (this._config && (changed.has("hass") || changed.has("_activeIndex"))) {
       this._normalized = normalizeConfig(this._config, this.hass, this._activeIndex);
       this._requestActiveSeriesLoad();
     }
+  }
 
+  protected override updated(changed: PropertyValues): void {
     if (
+      changed.has("_config") ||
       changed.has("_buckets") ||
       changed.has("_loading") ||
       changed.has("_tileValuesOverride") ||
@@ -431,30 +465,33 @@ export class UniversalHeatmapCard extends LitElement {
       return nothing;
     }
 
+    const buckets = this._buckets;
+    const scale = this._scale;
+    const locale = this.hass?.locale?.language;
+    const cached = this._summary;
+    if (cached && cached.buckets === buckets && cached.scale === scale && cached.locale === locale) {
+      return cached.template;
+    }
     let min = Infinity;
     let max = -Infinity;
     let latest: number | null = null;
-    for (const { value } of this._buckets) {
-      if (value !== null) {
-        latest = value;
-        if (Number.isFinite(value)) {
-          min = Math.min(min, value);
-          max = Math.max(max, value);
-        }
+    for (const { value } of buckets) {
+      if (value === null) continue;
+      latest = value;
+      if (Number.isFinite(value)) {
+        min = Math.min(min, value);
+        max = Math.max(max, value);
       }
     }
-    if (min === Infinity) {
-      return html`<div class="summary">No bucket data loaded.</div>`;
-    }
-
-    const locale = this.hass?.locale?.language;
-    return html`
+    const template = min === Infinity ? html`<div class="summary">No bucket data loaded.</div>` : html`
       <div class="summary" aria-live="polite">
-        <span>Low ${formatValue(min, this._scale, locale)}</span>
-        <span>High ${formatValue(max, this._scale, locale)}</span>
-        <span>Latest ${formatValue(latest, this._scale, locale)}</span>
+        <span>Low ${formatValue(min, scale, locale)}</span>
+        <span>High ${formatValue(max, scale, locale)}</span>
+        <span>Latest ${formatValue(latest, scale, locale)}</span>
       </div>
     `;
+    this._summary = { buckets, scale, locale, template };
+    return template;
   }
 
   private _renderAxisKey() {
@@ -477,6 +514,10 @@ export class UniversalHeatmapCard extends LitElement {
       return nothing;
     }
 
+    if (this._legend?.scale !== this._scale) {
+      this._legend = { scale: this._scale, gradient: legendGradient(this._scale) };
+    }
+
     const leftLabel = `${this._scale.clippedLow ? "\u2264 " : ""}${formatValue(
       this._scale.min,
       this._scale,
@@ -493,7 +534,7 @@ export class UniversalHeatmapCard extends LitElement {
         <span>${leftLabel}</span>
         <div
           class="legend-bar"
-          style=${`background: linear-gradient(90deg, ${legendGradient(this._scale)});`}
+          style=${`background: linear-gradient(90deg, ${this._legend.gradient});`}
         ></div>
         <span>${rightLabel}</span>
       </div>
@@ -523,12 +564,12 @@ export class UniversalHeatmapCard extends LitElement {
       // The marker belongs to the invalidated generation, not just its key.
       // Reselecting that entity must be able to start a new owned request.
       this._inFlightKey = undefined;
-      debugLog(this._debug, "cache hit", {
+      debugLog(this._debug, "cache hit", () => ({
         entity: activeEntity.entity,
         source: cached.result.source,
         buckets: cached.result.buckets.length,
         ageMs: Date.now() - cached.loadedAt,
-      });
+      }));
       this._buckets = cached.result.buckets;
       this._scale = cached.scale;
       this._displayedSeriesKey = cacheKey;
@@ -555,18 +596,18 @@ export class UniversalHeatmapCard extends LitElement {
       this._warningBackoff.delete(cacheKey);
     }
     if (this._inFlightKey === cacheKey) {
-      debugLog(this._debug, "load already in flight", {
+      debugLog(this._debug, "load already in flight", () => ({
         entity: activeEntity.entity,
         queue: heatmapRequestQueueState(config.data.max_concurrent_requests),
-      });
+      }));
       return;
     }
     if (cached) {
-      debugLog(this._debug, "cache stale", {
+      debugLog(this._debug, "cache stale", () => ({
         entity: activeEntity.entity,
         ageMs: Date.now() - cached.loadedAt,
         refreshInterval: config.data.refresh_interval,
-      });
+      }));
     }
 
     const seq = ++this._loadSeq;
@@ -576,12 +617,12 @@ export class UniversalHeatmapCard extends LitElement {
     this._warning = undefined;
     const loadStart = this._debug ? debugNow() : 0;
     const fetchStart = this._debug ? debugNow() : 0;
-    debugLog(this._debug, "load start", {
+    debugLog(this._debug, "load start", () => ({
       entity: activeEntity.entity,
       provider: config.data.provider,
       range: config.range,
       bucket: config.bucket,
-    });
+    }));
 
     try {
       const result = await scheduleHeatmapRequest(
@@ -594,14 +635,14 @@ export class UniversalHeatmapCard extends LitElement {
         {
           maxConcurrent: config.data.max_concurrent_requests,
           isCancelled: () => seq !== this._loadSeq,
-          onQueued: (state) => debugLog(this._debug, "request queued", {
+          onQueued: !this._debug ? undefined : (state) => debugLog(this._debug, "request queued", () => ({
             entity: activeEntity.entity,
             ...state,
-          }),
-          onStart: (state) => debugLog(this._debug, "request start", {
+          })),
+          onStart: !this._debug ? undefined : (state) => debugLog(this._debug, "request start", () => ({
             entity: activeEntity.entity,
             ...state,
-          }),
+          })),
         },
       );
       if (seq !== this._loadSeq) {
@@ -646,7 +687,7 @@ export class UniversalHeatmapCard extends LitElement {
       this._scale = scale;
       this._displayedSeriesKey = cacheKey;
       this._warning = result.warning;
-      debugLog(this._debug, "load complete", {
+      debugLog(this._debug, "load complete", () => ({
         entity: activeEntity.entity,
         source: result.source,
         buckets: result.buckets.length,
@@ -656,12 +697,12 @@ export class UniversalHeatmapCard extends LitElement {
         scaleMin: scale?.min,
         scaleMax: scale?.max,
         warning: result.warning,
-      });
+      }));
     } catch (error) {
       if (error instanceof StaleHeatmapLoadError) {
-        debugLog(this._debug, "stale queued load skipped", {
+        debugLog(this._debug, "stale queued load skipped", () => ({
           entity: activeEntity.entity,
-        });
+        }));
         return;
       }
       if (seq !== this._loadSeq) {
@@ -671,11 +712,11 @@ export class UniversalHeatmapCard extends LitElement {
       // Preserve same-key data only while refreshing. A current failure
       // discards it, including its legend, pixels and hover geometry.
       this._clearDisplayedSeries();
-      debugLog(this._debug, "load failed", {
+      debugLog(this._debug, "load failed", () => ({
         entity: activeEntity.entity,
         totalMs: roundMs(debugNow() - loadStart),
         error: this._error,
-      });
+      }));
     } finally {
       // A stale request can have the same key as its successor. Only the
       // current generation may release that successor's in-flight marker.
@@ -689,6 +730,8 @@ export class UniversalHeatmapCard extends LitElement {
   private _clearDisplayedSeries(): void {
     this._buckets = [];
     this._scale = undefined;
+    this._summary = undefined;
+    this._legend = undefined;
     this._displayedSeriesKey = undefined;
     this._tooltip = undefined;
     this._renderLayout = undefined;
@@ -704,7 +747,8 @@ export class UniversalHeatmapCard extends LitElement {
     }
 
     if (this._shouldDeferLoad()) {
-      const entity = this._normalized.entities[this._activeIndex];
+      const config = this._normalized;
+      const entity = config.entities[this._activeIndex];
       if (entity) {
         const key = this._seriesCacheKey(this._normalized, entity);
         if (this._inFlightKey && this._inFlightKey !== key) {
@@ -721,9 +765,9 @@ export class UniversalHeatmapCard extends LitElement {
         }
       }
       this._deferredLoadPending = true;
-      debugLog(this._debug, "load deferred until visible", {
-        queue: heatmapRequestQueueState(this._normalized.data.max_concurrent_requests),
-      });
+      debugLog(this._debug, "load deferred until visible", () => ({
+        queue: heatmapRequestQueueState(config.data.max_concurrent_requests),
+      }));
       return;
     }
 
@@ -873,6 +917,15 @@ export class UniversalHeatmapCard extends LitElement {
     ctx.clearRect(0, 0, canvasWidth, height);
     this._drawAxes(ctx, layout);
 
+    const fontSize = this._showTileValues() ? cellValueFontSize(layout.cell) : 0;
+    if (fontSize > 0) {
+      ctx.font = `600 ${fontSize}px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.lineJoin = "round";
+      ctx.lineWidth = Math.max(1.5, fontSize / 4);
+    }
+
     for (const cell of this._placement?.cells ?? []) {
       const bucket = this._buckets[cell.index];
       if (!bucket) {
@@ -896,12 +949,14 @@ export class UniversalHeatmapCard extends LitElement {
         ctx.fillRect(x, y + layout.cell - markerHeight, cellWidth, markerHeight);
       }
 
-      this._drawCellValue(ctx, bucket, layout, x, y, fill, cellWidth);
+      if (fontSize > 0 && bucket.value !== null) {
+        this._drawCellValue(ctx, bucket.value, layout, x, y, fill, cellWidth);
+      }
     }
 
     this._renderLayout = layout;
     this._lastDrawnLocale = this.hass?.locale?.language ?? "";
-    debugLog(this._debug, "draw complete", {
+    debugLog(this._debug, "draw complete", () => ({
       buckets: this._buckets.length,
       cols: layout.cols,
       rows: layout.rows,
@@ -910,7 +965,7 @@ export class UniversalHeatmapCard extends LitElement {
       height: layout.height,
       maxCanvasHeight,
       ms: roundMs(debugNow() - drawStart),
-    });
+    }));
   }
 
   private _calculateLayout(width: number, maxHeight?: number): HeatmapRenderLayout {
@@ -960,23 +1015,14 @@ export class UniversalHeatmapCard extends LitElement {
 
   private _drawCellValue(
     ctx: CanvasRenderingContext2D,
-    bucket: BucketValue,
+    value: number,
     layout: HeatmapRenderLayout,
     x: number,
     y: number,
     fill: string,
     cellWidth = layout.cell,
   ): void {
-    if (!this._showTileValues() || !this._scale || bucket.value === null) {
-      return;
-    }
-
-    const fontSize = cellValueFontSize(layout.cell);
-    if (fontSize <= 0) {
-      return;
-    }
-
-    const label = this._formatCellValue(bucket.value, cellWidth);
+    const label = this._formatCellValue(value, cellWidth);
     if (!label) {
       return;
     }
@@ -987,17 +1033,11 @@ export class UniversalHeatmapCard extends LitElement {
     const centerY = y + layout.cell / 2 + 0.5;
     const maxWidth = Math.max(4, cellWidth - 2);
 
-    ctx.save();
-    ctx.font = `600 ${fontSize}px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.lineJoin = "round";
-    ctx.lineWidth = Math.max(1.5, fontSize / 4);
-    ctx.strokeStyle = outlineColor;
+    // The contrasting outline depends on the fill; adjacent cells often share it.
+    if (ctx.strokeStyle !== outlineColor) ctx.strokeStyle = outlineColor;
     ctx.fillStyle = textColor;
     ctx.strokeText(label, centerX, centerY, maxWidth);
     ctx.fillText(label, centerX, centerY, maxWidth);
-    ctx.restore();
   }
 
   private _formatCellValue(value: number, cell: number): string {
@@ -1173,15 +1213,15 @@ export class UniversalHeatmapCard extends LitElement {
       this._tooltip = undefined;
       return;
     }
-    const columnCells = (this._placement?.cells ?? []).filter(
-      (candidate) => candidate.row === row && candidate.col === col,
-    );
-    const slots = columnCells[0]?.slots ?? 1;
+    const columnCells = col < this._renderLayout.cols
+      ? this._placement?.cellsAt.get(row * this._renderLayout.cols + col)
+      : undefined;
+    const slots = columnCells?.[0]?.slots ?? 1;
     const slot = Math.min(
       slots - 1,
       Math.max(0, Math.floor((withinColumn / this._renderLayout.cell) * slots)),
     );
-    const cell = columnCells.find((candidate) => candidate.slot === slot) ?? columnCells[0];
+    const cell = columnCells?.[slot];
     const bucket = cell ? this._buckets[cell.index] : undefined;
 
     if (!cell || !bucket) {
@@ -1189,16 +1229,29 @@ export class UniversalHeatmapCard extends LitElement {
       return;
     }
 
+    const containerWidth = canvas.parentElement?.clientWidth || rect.width;
+    const tooltipX = Math.max(0, Math.min(pointerX + 12, Math.max(0, containerWidth - TOOLTIP_WIDTH)));
+    const tooltipY = Math.max(4, pointerY - 28);
+    const locale = this.hass?.locale?.language;
+    if (
+      this._tooltip?.bucket === bucket &&
+      this._tooltipLocale === locale &&
+      Math.round(this._tooltip.x) === Math.round(tooltipX) &&
+      Math.round(this._tooltip.y) === Math.round(tooltipY)
+    ) {
+      return;
+    }
+    this._tooltipLocale = locale;
+
     const offset = cell.slots > 1 || cell.repeatedLocalStart ? ` (${utcOffsetLabel(bucket.start)})` : "";
     const label = `${this._formatDate(bucket.start)}${offset} - ${this._formatDate(bucket.end)}: ${formatValue(
       bucket.value,
       this._scale,
-      this.hass?.locale?.language,
+      locale,
     )}`;
-    const containerWidth = canvas.parentElement?.clientWidth || rect.width;
     this._tooltip = {
-      x: Math.max(0, Math.min(pointerX + 12, Math.max(0, containerWidth - TOOLTIP_WIDTH))),
-      y: Math.max(4, pointerY - 28),
+      x: tooltipX,
+      y: tooltipY,
       bucket,
       label,
     };
@@ -1404,12 +1457,12 @@ export class UniversalHeatmapCard extends LitElement {
   }
 
   private _firstBucketInRow(row: number): BucketValue | undefined {
-    const cell = this._placement?.cells.find((candidate) => candidate.row === row);
+    const cell = this._placement?.firstInRow[row];
     return cell ? this._buckets[cell.index] : undefined;
   }
 
   private _firstBucketInColumn(col: number): BucketValue | undefined {
-    const cell = this._placement?.cells.find((candidate) => candidate.col === col);
+    const cell = this._placement?.firstInColumn[col];
     return cell ? this._buckets[cell.index] : undefined;
   }
 
@@ -1669,7 +1722,7 @@ export class UniversalHeatmapCard extends LitElement {
 class UniversalHeatmapCardEditor extends LitElement {
   static override properties = {
     hass: { attribute: false },
-    _config: { state: true },
+    _config: { state: true, hasChanged: () => true },
   };
 
   hass?: HomeAssistant;

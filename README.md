@@ -215,7 +215,7 @@ The card caches each rendered entity/range/bucket/scale query for five minutes b
 
 ```yaml
 data:
-  # Seconds. Set to 0 to cache until the card config changes.
+  # Seconds. Set to 0 to reuse cached series without a timed refresh.
   refresh_interval: 300
   # Keep off-screen cards from querying recorder until they scroll near view.
   defer_until_visible: true

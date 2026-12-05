@@ -1,4 +1,4 @@
-import { calculateRange, estimateCellCount } from "./config.ts";
+import { calculateRange, estimateCellCountForRange } from "./config.ts";
 import { alignStart } from "./data/buckets.ts";
 import type { BucketInterval, DateRange, NormalizedConfig } from "./types";
 
@@ -46,6 +46,9 @@ export interface GridPlacement {
   rows: number;
   cols: number;
   cells: GridCell[];
+  firstInRow: GridCell[];
+  firstInColumn: GridCell[];
+  cellsAt: Map<number, GridCell[]>;
 }
 
 /**
@@ -72,7 +75,21 @@ export function placeBucketsOnGrid(
   cols = columnsForInterval(interval, Math.max(1, buckets.length)),
 ): GridPlacement {
   const safeCols = positiveInteger(cols);
-  const cells: GridCell[] = [];
+  const placement: GridPlacement = {
+    rows: 1, cols: safeCols, cells: [], firstInRow: [], firstInColumn: [], cellsAt: new Map(),
+  };
+  function addCell(index: number, row: number, col: number): GridCell {
+    const key = row * safeCols + col;
+    const group = placement.cellsAt.get(key);
+    const cell: GridCell = { index, row, col, slot: interval === "hour" ? group?.length ?? 0 : 0, slots: 1 };
+    placement.cells.push(cell);
+    placement.firstInRow[row] ??= cell;
+    placement.firstInColumn[col] ??= cell;
+    placement.rows = row + 1;
+    if (group) group.push(cell);
+    else placement.cellsAt.set(key, [cell]);
+    return cell;
+  }
 
   if (interval === "day" || interval === "month") {
     let row = -1;
@@ -93,23 +110,17 @@ export function placeBucketsOnGrid(
       }
       previousCol = col;
       previousYear = year;
-      cells.push({ index, row, col, slot: 0, slots: 1 });
+      addCell(index, row, col);
     });
 
-    return { rows: Math.max(1, row + 1), cols: safeCols, cells };
+    return placement;
   }
 
   if (interval !== "hour") {
-    const firstByLocalStart = new Map<number, GridCell>();
+    const firstByLocalStart = interval === "5minute" ? new Map<number, GridCell>() : undefined;
     buckets.forEach(({ start }, index) => {
-      const cell: GridCell = {
-        index,
-        row: Math.floor(index / safeCols),
-        col: index % safeCols,
-        slot: 0,
-        slots: 1,
-      };
-      if (interval === "5minute") {
+      const cell = addCell(index, Math.floor(index / safeCols), index % safeCols);
+      if (firstByLocalStart) {
         // Equal local dates and times have equal offset-adjusted timestamps.
         const localStart = start.getTime() - start.getTimezoneOffset() * 60_000;
         const first = firstByLocalStart.get(localStart);
@@ -120,35 +131,30 @@ export function placeBucketsOnGrid(
           firstByLocalStart.set(localStart, cell);
         }
       }
-      cells.push(cell);
     });
-    return { rows: Math.max(1, Math.ceil(buckets.length / safeCols)), cols: safeCols, cells };
+    return placement;
   }
 
-  const slotCounts = new Map<number, number>();
   let row = -1;
-  let dayKey = "";
+  let dayKey: number | undefined;
 
   buckets.forEach((bucket, index) => {
     const start = bucket.start;
     if (!Number.isFinite(start.getTime())) return;
-    const key = `${start.getFullYear()}-${start.getMonth()}-${start.getDate()}`;
+    const key = localDayKey(start);
     if (key !== dayKey) {
       dayKey = key;
       row += 1;
     }
     const col = Math.min(safeCols - 1, Math.max(0, start.getHours()));
-    const slotKey = row * safeCols + col;
-    const slot = slotCounts.get(slotKey) ?? 0;
-    slotCounts.set(slotKey, slot + 1);
-    cells.push({ index, row, col, slot, slots: 1 });
+    addCell(index, row, col);
   });
 
-  for (const cell of cells) {
-    cell.slots = slotCounts.get(cell.row * safeCols + cell.col) ?? 1;
+  for (const group of placement.cellsAt.values()) {
+    for (const cell of group) cell.slots = group.length;
   }
 
-  return { rows: Math.max(1, row + 1), cols: safeCols, cells };
+  return placement;
 }
 
 /** Formats a date's local UTC offset, used to disambiguate repeated DST hours. */
@@ -234,8 +240,9 @@ export function estimateCanvasHeight(
   width = REFERENCE_CARD_WIDTH,
   now = new Date(),
 ): number {
-  if (estimateCellCount(config, now) > config.data.max_cells) return 0;
-  const { rows, cols } = estimateGridDimensions(config, now);
+  const range = calculateRange(config.range, now);
+  if (estimateCellCountForRange(range, config.bucket.interval) > config.data.max_cells) return 0;
+  const { rows, cols } = estimateGridDimensionsForRange(range, config.bucket.interval);
   const { cell, gap } = fitCanvasColumns({
     width, cols, interval: config.bucket.interval,
     labelWidth: config.axes.show && config.axes.y_labels ? rowLabelWidthForInterval(config.bucket.interval) : 0,
@@ -280,12 +287,10 @@ export function fitCanvasColumns(options: {
 }
 
 export function estimateGridRows(config: NormalizedConfig, now: Date): number {
-  return estimateGridDimensions(config, now).rows;
+  return estimateGridDimensionsForRange(calculateRange(config.range, now), config.bucket.interval).rows;
 }
 
-function estimateGridDimensions(config: NormalizedConfig, now: Date): { rows: number; cols: number } {
-  const range = calculateRange(config.range, now);
-  const interval = config.bucket.interval;
+function estimateGridDimensionsForRange(range: DateRange, interval: BucketInterval): { rows: number; cols: number } {
   const cols = columnsForInterval(interval, 1);
   switch (interval) {
     case "hour":
@@ -309,7 +314,7 @@ function estimateGridDimensions(config: NormalizedConfig, now: Date): { rows: nu
     }
     default: {
       // Keep estimation usable for an unrecognized interval in runtime YAML.
-      const count = Math.max(1, estimateCellCount(config, now));
+      const count = Math.max(1, estimateCellCountForRange(range, interval));
       const fallbackCols = columnsForInterval(interval, count);
       return { rows: Math.ceil(count / fallbackCols), cols: fallbackCols };
     }
@@ -355,13 +360,13 @@ export function countHourlyGridRows(range: DateRange): number {
   cursor.setMilliseconds(0);
   cursor.setSeconds(0);
   cursor.setMinutes(0);
-  let previousDay = "";
+  let previousDay: number | undefined;
   let rows = 0;
 
   while (cursor < range.end) {
     const next = cursor.getTime() + HOUR_MS;
     if (next > range.start.getTime()) {
-      const day = `${cursor.getFullYear()}-${cursor.getMonth()}-${cursor.getDate()}`;
+      const day = localDayKey(cursor);
       if (day !== previousDay) {
         previousDay = day;
         rows += 1;
@@ -371,6 +376,10 @@ export function countHourlyGridRows(range: DateRange): number {
   }
 
   return Math.max(1, rows);
+}
+
+function localDayKey(date: Date): number {
+  return date.getFullYear() * 512 + date.getMonth() * 32 + date.getDate();
 }
 
 function localCalendarDayTimestamp(date: Date): number {

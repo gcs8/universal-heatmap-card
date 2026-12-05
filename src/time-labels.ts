@@ -1,20 +1,43 @@
 import { dateTimeFormat } from "./locale";
 import type { BucketInterval } from "./types";
 
+const dateOptions = {
+  day: { month: "short", day: "numeric", calendar: "gregory" },
+  hour: { month: "short", day: "numeric", hour: "numeric", calendar: "gregory" },
+  minute: { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", calendar: "gregory" },
+  monthYear: { month: "short", year: "numeric", calendar: "gregory" },
+  year: { year: "2-digit", calendar: "gregory" },
+  weekday: { weekday: "short" },
+  month: { month: "short", calendar: "gregory" },
+} satisfies Record<string, Intl.DateTimeFormatOptions>;
+const dateFormats = new Map<string, Intl.DateTimeFormat>();
+
+function dateFormat(locale: string | undefined, variant: keyof typeof dateOptions): Intl.DateTimeFormat {
+  const key = locale === undefined ? variant : `${variant}:${locale}`;
+  let format = dateFormats.get(key);
+  if (!format) {
+    format = dateTimeFormat(locale, dateOptions[variant]);
+    if (dateFormats.size >= 32) dateFormats.clear();
+    dateFormats.set(key, format);
+  }
+  return format;
+}
+
 export function formatBucketDate(
   date: Date,
   interval: BucketInterval,
   locale?: string,
 ): string {
   if (Number.isNaN(date.getTime())) return "";
-  return dateTimeFormat(locale, {
-    calendar: "gregory",
-    month: "short",
-    day: interval === "month" ? undefined : "numeric",
-    year: interval === "month" ? "numeric" : undefined,
-    hour: interval === "hour" || interval === "5minute" ? "numeric" : undefined,
-    minute: interval === "5minute" ? "2-digit" : undefined,
-  }).format(date);
+  const variant =
+    interval === "month"
+      ? "monthYear"
+      : interval === "5minute"
+        ? "minute"
+        : interval === "hour"
+          ? "hour"
+          : "day";
+  return dateFormat(locale, variant).format(date);
 }
 
 export function formatRowStart(
@@ -23,13 +46,8 @@ export function formatRowStart(
   locale?: string,
 ): string {
   if (Number.isNaN(date.getTime())) return "";
-  const options: Intl.DateTimeFormatOptions =
-    interval === "month"
-      ? { year: "2-digit" }
-      : interval === "5minute"
-        ? { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }
-        : { month: "short", day: "numeric" };
-  return dateTimeFormat(locale, { ...options, calendar: "gregory" }).format(date);
+  const variant = interval === "month" ? "year" : interval === "5minute" ? "minute" : "day";
+  return dateFormat(locale, variant).format(date);
 }
 
 export function axisLabelsForInterval(interval?: BucketInterval): { x: string; y: string } {
@@ -69,7 +87,7 @@ export function fiveMinuteElapsedTicks(): AxisTick[] {
 
 /** Short weekday names for a Monday-first week, in the given locale. */
 export function weekdayTickLabels(locale?: string): AxisTick[] {
-  const format = dateTimeFormat(locale, { weekday: "short" });
+  const format = dateFormat(locale, "weekday");
   // Monday, January 1, 2024 anchors a fixed Monday-first week.
   return Array.from({ length: 7 }, (_, col) => ({
     col,
@@ -81,7 +99,7 @@ export function weekdayTickLabels(locale?: string): AxisTick[] {
 /** Short month names at the monthly grid's tick columns, in the given locale. */
 export function monthTickLabels(locale?: string): AxisTick[] {
   // Bucket columns use Date.getMonth(), even when the locale requests another calendar.
-  const format = dateTimeFormat(locale, { month: "short", calendar: "gregory" });
+  const format = dateFormat(locale, "month");
   const columns = [0, 3, 6, 9, 11];
   return columns.map((col, index) => ({
     col,

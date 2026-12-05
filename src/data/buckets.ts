@@ -99,7 +99,7 @@ export function generateBucketWindows(
     }
     if (next > range.start) {
       if (windows.length + 1 > maxCells) return null;
-      let start = new Date(cursor);
+      let start = cursor;
       if (
         windows.length === 0 &&
         interval === "hour" &&
@@ -114,7 +114,7 @@ export function generateBucketWindows(
           start = clamped;
         }
       }
-      windows.push({ start, end: new Date(next) });
+      windows.push({ start, end: next });
     }
     cursor = next;
   }
@@ -148,19 +148,16 @@ export function statisticsRowsToBuckets(
     return applyMissingMode(buckets, missingMode, now);
   }
 
+  const locate = bucketLocator(windows);
   for (const row of rows) {
     if (row.start == null || row.start === "") {
-      continue;
-    }
-    const rowStart = new Date(row.start);
-    if (Number.isNaN(rowStart.getTime())) {
       continue;
     }
     const rawValue = row[statType as keyof StatisticsRow];
     if (typeof rawValue !== "number" || !Number.isFinite(rawValue)) {
       continue;
     }
-    const bucket = buckets[findBucketIndex(windows, rowStart)];
+    const bucket = buckets[locate(timestamp(row.start))];
     if (bucket) {
       bucket.value = rawValue;
       bucket.quality = "ok";
@@ -177,9 +174,17 @@ export function historyRowsToBuckets(
   missingMode: MissingMode,
   now = Date.now(),
 ): BucketValue[] {
-  const valuesByBucket = windows.map(() => [] as Array<{ at: number; value: number }>);
+  const size = windows.length;
+  const counts = new Uint32Array(size);
+  const values = new Float64Array(size);
+  const delta = requestedValue === "delta" || requestedValue === "change";
+  const latest = delta || requestedValue === "last" || requestedValue === "state";
+  const lastAt = latest ? new Float64Array(size).fill(-Infinity) : undefined;
+  const firstAt = delta ? new Float64Array(size).fill(Infinity) : undefined;
+  const firstValue = delta ? new Float64Array(size) : undefined;
+  const locate = bucketLocator(windows);
 
-  const isChange = requestedValue === "delta" || requestedValue === "change";
+  const isChange = delta;
   const rangeStart = windows[0]?.start.getTime();
   let beforeRange: { at: number; value: number } | undefined;
   for (const row of rows) {
@@ -190,41 +195,78 @@ export function historyRowsToBuckets(
     if (!Number.isFinite(value)) {
       continue;
     }
-    const atRaw = row.last_changed || row.last_updated;
-    if (!atRaw) {
+    const raw = row.last_changed || row.last_updated;
+    if (!raw) {
       continue;
     }
-    const at = new Date(atRaw).getTime();
+    const at = timestamp(raw);
     if (!Number.isFinite(at)) {
       continue;
     }
-    const index = findBucketIndexByTimestamp(windows, at);
-    if (index >= 0) {
-      valuesByBucket[index]?.push({ at, value });
-    } else if (isChange && rangeStart !== undefined && at < rangeStart &&
-               (!beforeRange || at >= beforeRange.at)) {
-      beforeRange = { at, value };
+    const i = locate(at);
+    if (i < 0) {
+      if (isChange && rangeStart !== undefined && at < rangeStart &&
+          (!beforeRange || at >= beforeRange.at)) {
+        beforeRange = { at, value };
+      }
+      continue;
+    }
+
+    const count = counts[i]!;
+    counts[i] = count + 1;
+    if (lastAt) {
+      // Stable chronological order: first arrival wins an earliest tie,
+      // last arrival wins a latest tie (including a one-timestamp bucket).
+      if (at >= lastAt[i]!) {
+        lastAt[i] = at;
+        values[i] = value;
+      }
+      if (firstAt && firstValue && at < firstAt[i]!) {
+        firstAt[i] = at;
+        firstValue[i] = value;
+      }
+    } else if (requestedValue === "min") {
+      values[i] = count ? Math.min(values[i]!, value) : value;
+    } else if (requestedValue === "max") {
+      values[i] = count ? Math.max(values[i]!, value) : value;
+    } else if (requestedValue === "sum" || requestedValue === "mean") {
+      values[i] = values[i]! + value;
     }
   }
 
   let previousValue = beforeRange?.value;
-  const buckets = windows.map((window, index) => {
-    const values = valuesByBucket[index] ?? [];
-    let value: number | null;
-    if (isChange && values.length > 0) {
-      values.sort((a, b) => a.at - b.at);
-      const last = values[values.length - 1]!.value;
-      value = finiteOrNull(last - (previousValue ?? values[0]!.value));
-      previousValue = last;
-    } else {
-      value = aggregateValues(values, requestedValue);
+  const buckets = emptyBuckets(windows, "history");
+  buckets.forEach((bucket, i) => {
+    const count = counts[i]!;
+    if (!count) return;
+    const rawValue = values[i]!;
+    let aggregated: number | null;
+    switch (requestedValue) {
+      case "count":
+        aggregated = count;
+        break;
+      case "change":
+      case "delta":
+        aggregated = finiteOrNull(rawValue - (previousValue ?? firstValue![i]!));
+        previousValue = rawValue;
+        break;
+      case "last":
+      case "state":
+      case "min":
+      case "max":
+        aggregated = rawValue;
+        break;
+      case "sum":
+        aggregated = finiteOrNull(rawValue);
+        break;
+      case "mean":
+        aggregated = finiteOrNull(rawValue / count);
+        break;
+      default:
+        aggregated = null;
     }
-    return {
-      ...window,
-      value,
-      quality: value === null ? ("missing" as const) : ("ok" as const),
-      source: "history" as const,
-    };
+    bucket.value = aggregated;
+    bucket.quality = aggregated === null ? "missing" : "ok";
   });
 
   return applyMissingMode(buckets, missingMode, now);
@@ -260,68 +302,42 @@ export function applyMissingMode(
   });
 }
 
-function aggregateValues(
-  values: Array<{ at: number; value: number }>,
-  requestedValue: BucketValueName,
-): number | null {
-  if (values.length === 0) {
-    return null;
-  }
-
-  switch (requestedValue) {
-    case "min":
-    case "max": {
-      const compare = requestedValue === "min" ? Math.min : Math.max;
-      let extreme = values[0]!.value;
-      for (const sample of values) {
-        extreme = compare(extreme, sample.value);
-      }
-      return extreme;
-    }
-    case "last":
-    case "state": {
-      const latest = values.reduce((selected, sample) =>
-        sample.at >= selected.at ? sample : selected,
-      );
-      return latest.value;
-    }
-    case "sum":
-      return finiteOrNull(values.reduce((total, sample) => total + sample.value, 0));
-    case "count":
-      return values.length;
-    case "mean":
-      return finiteOrNull(values.reduce((total, sample) => total + sample.value, 0) / values.length);
-    default:
-      return null;
-  }
-}
-
 function finiteOrNull(value: number): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
-function findBucketIndex(windows: BucketWindow[], at: Date): number {
-  return findBucketIndexByTimestamp(windows, at.getTime());
+function timestamp(raw: string | number): number {
+  // Date truncates fractional epoch milliseconds before bucket matching.
+  return typeof raw === "number" ? Math.trunc(raw) : Date.parse(raw);
 }
 
-function findBucketIndexByTimestamp(windows: BucketWindow[], at: number): number {
-  let low = 0;
-  let high = windows.length - 1;
-
-  while (low <= high) {
-    const mid = Math.floor((low + high) / 2);
-    const window = windows[mid];
-    if (!window) {
-      return -1;
+function bucketLocator(windows: BucketWindow[]): (at: number) => number {
+  const starts = new Float64Array(windows.length);
+  const ends = new Float64Array(windows.length);
+  windows.forEach((window, i) => {
+    starts[i] = window.start.getTime();
+    ends[i] = window.end.getTime();
+  });
+  let cursor = 0;
+  return (at) => {
+    if (!Number.isFinite(at)) return -1;
+    if (at >= starts[cursor]! && at < ends[cursor]!) return cursor;
+    const next = cursor + 1;
+    if (at >= starts[next]! && at < ends[next]!) {
+      cursor = next;
+      return next;
     }
-    if (at < window.start.getTime()) {
-      high = mid - 1;
-    } else if (at >= window.end.getTime()) {
-      low = mid + 1;
-    } else {
-      return mid;
+    let low = 0;
+    let high = starts.length - 1;
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      if (at < starts[mid]!) high = mid - 1;
+      else if (at >= ends[mid]!) low = mid + 1;
+      else {
+        cursor = mid;
+        return mid;
+      }
     }
-  }
-
-  return -1;
+    return -1;
+  };
 }
