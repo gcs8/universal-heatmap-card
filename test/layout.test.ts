@@ -362,3 +362,16 @@ describe("hour grid placement across DST transitions (America/New_York)", () => 
     expect(utcOffsetLabel(new Date("2026-11-01T06:00:00Z"))).toBe("UTC-05:00");
   });
 });
+
+it("reserves canvas height only for admitted grids", () => {
+  const config = normalizeConfig({
+    entity: "sensor.example", bucket: { interval: "hour" }, range: { hours: 24 },
+    data: { max_cells: 1 },
+  });
+  expect(estimateCanvasHeight(config)).toBe(0);
+  config.data.max_cells = 24;
+  expect(estimateCanvasHeight(config)).toBeGreaterThan(0);
+  expect(estimateMasonryCardSize(config, { warning: true, emptyGrid: true })).toBeLessThan(
+    estimateMasonryCardSize(config, { warning: true }),
+  );
+});

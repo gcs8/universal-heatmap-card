@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   generateBucketWindows,
   historyRowsToBuckets,
@@ -174,4 +174,43 @@ it("keeps every 5-minute bucket across the fall-back transition", () => {
     expect(windows[47]?.start.getHours()).toBe(0);
     expect(windows[47]?.start.getDate()).toBe(9);
   });
+});
+
+describe("bounded bucket generation", () => {
+  function oneStepRange() {
+    let reads = 0;
+    return {
+      start: new Date(2026, 0, 1),
+      get end() {
+        if (++reads > 2) throw new Error("Step budget reached.");
+        return new Date(2026, 0, 2);
+      },
+    };
+  }
+
+  it("requires a supported interval at the first step", () => {
+    expect(() => generateBucketWindows(oneStepRange(), "hours" as never)).toThrow(/bucket\.interval/);
+  });
+
+  it("requires each calendar step to advance", () => {
+    const step = vi.spyOn(Date.prototype, "setDate").mockImplementation(function (this: Date) {
+      return this.getTime();
+    });
+    try {
+      expect(() => generateBucketWindows(oneStepRange(), "day")).toThrow(/advance/);
+    } finally {
+      step.mockRestore();
+    }
+  });
+});
+
+it("stops generation at the first window beyond the configured limit", () => {
+  const range = { start: new Date(2026, 0, 1), end: new Date(2026, 0, 8) };
+  const step = vi.spyOn(Date.prototype, "setTime");
+  try {
+    expect(generateBucketWindows(range, "hour", 2)).toBeNull();
+    expect(step).toHaveBeenCalledTimes(3);
+  } finally {
+    step.mockRestore();
+  }
 });

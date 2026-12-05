@@ -672,7 +672,7 @@ describe("normalizeConfig range validation", () => {
   it("rejects zero-length day ranges at config time", () => {
     expect(() =>
       normalizeConfig({ entity: "sensor.room_temperature", range: { days: 0 } }),
-    ).toThrow(/start must be before end/);
+    ).toThrow(/range.days/);
   });
 
   it("rejects reversed explicit start and end dates at config time", () => {
@@ -776,5 +776,88 @@ describe("configuration input validation", () => {
       ]);
     }
     expect(scale.stops[0]?.color).toBe("#aBc");
+  });
+});
+
+describe("YAML configuration admission", () => {
+  const entity = "sensor.example";
+  const read = (input: unknown) => normalizeConfig(input as Parameters<typeof normalizeConfig>[0]);
+
+  it("requires a mapping for the card", () => {
+    for (const value of [null, false, [], "config"]) {
+      expect(() => read(value)).toThrow(/config.*object/i);
+    }
+  });
+
+  it.each(["range", "bucket", "data", "missing", "scale", "layout", "navigation", "axes", "tiles", "legend", "tooltip"])(
+    "requires a mapping for %s", (section) => {
+      for (const value of [null, true, [], "value", new Date()]) {
+        expect(() => read({ entity, [section]: value })).toThrow(section);
+      }
+    },
+  );
+
+  it("requires an entities list with named entity entries", () => {
+    expect(() => read({ entity, entities: entity })).toThrow(/entities.*array/);
+    for (const entry of [null, true, [], {}, { entity: 7 }, " "]) {
+      expect(() => read({ entities: [entry] })).toThrow("entities[0]");
+    }
+    expect(() => read({ entities: [{ entity, scale: false }] })).toThrow("entities[0].scale");
+    expect(() => read({ entities: [{ entity, scale: { ignore_zero: 1 } }] })).toThrow("ignore_zero");
+  });
+
+  it.each([
+    ["bucket", "interval", "hours"], ["bucket", "interval", "15minute"],
+    ["bucket", "value", "average"], ["data", "provider", "recorder"],
+    ["missing", "mode", "carry"], ["navigation", "mode", "menu"],
+    ["range", "align", "daily"], ["layout", "mode", "hourly"],
+    ["layout", "bound_to_grid", "true"], ["scale", "ignore_zero", 0],
+    ["scale", "invert", "false"], ["data", "prefetch", 1],
+    ["data", "defer_until_visible", null], ["axes", "show", "yes"],
+    ["axes", "x_labels", 1], ["axes", "y_labels", "true"], ["axes", "show_key", []],
+    ["tiles", "show_values", "false"], ["tiles", "show_value_toggle", 0],
+    ["legend", "show", 1], ["tooltip", "show", "on"],
+  ])("validates %s.%s", (section, field, value) => {
+    expect(() => read({ entity, [section]: { [field]: value } })).toThrow(`${section}.${field}`);
+  });
+
+  it("requires a boolean debug flag", () => {
+    expect(() => read({ entity, debug: "false" })).toThrow("debug");
+  });
+
+  it.each([["data", "raw_history_hours", "24h"], ["data", "max_cells", "5k"],
+    ["range", "hours", "24"], ["range", "days", "1"]])(
+    "requires a finite positive number for %s.%s", (section, field, text) => {
+      for (const value of [text, 0, -1, NaN, Infinity, false, null, {}]) {
+        expect(() => read({ entity, [section]: { [field]: value } })).toThrow(`${section}.${field}`);
+      }
+    },
+  );
+
+  it("supplies omitted resource limits and preserves positive numeric limits", () => {
+    expect(read({ entity }).data).toMatchObject({ raw_history_hours: 24, max_cells: 5000 });
+    const data = { raw_history_hours: 0.5, max_cells: 1.5 };
+    expect(read({ entity, data }).data).toMatchObject(data);
+  });
+
+  it.each(["start", "end"])("accepts strings and valid YAML timestamps for range.%s", (field) => {
+    for (const value of [true, 0, "", null, [], new Date(NaN)]) {
+      expect(() => read({ entity, range: { [field]: value } })).toThrow(`range.${field}`);
+    }
+  });
+
+  it("preserves both YAML timestamp instants to the millisecond", () => {
+    const start = new Date("2026-01-01T01:02:03.456Z");
+    const end = new Date("2026-01-02T04:05:06.789Z");
+    const config = read({ entity, range: { start, end } });
+    expect(calculateRange(config.range)).toEqual({ start, end });
+  });
+
+  it("preserves fractional local days across month boundaries", () => {
+    for (const day of [1, 15, 31]) {
+      const range = calculateRange({ days: 1.5, align: "day" }, new Date(2026, 0, day, 18));
+      expect(range.start).toEqual(new Date(2026, 0, day - 1, 12));
+      expect(range.end).toEqual(new Date(2026, 0, day + 1));
+    }
   });
 });

@@ -22,6 +22,8 @@ import {
 type StatisticsResponse = Record<string, StatisticsRow[]>;
 type HistoryResponse = HistoryStateRow[][];
 
+class ResponseShapeError extends Error {}
+
 export async function fetchHeatmapBuckets(
   hass: HomeAssistant,
   config: NormalizedConfig,
@@ -29,15 +31,15 @@ export async function fetchHeatmapBuckets(
 ): Promise<ProviderResult> {
   const now = Date.now();
   const fetchTime = new Date(now);
-  const cellCount = estimateCellCount(config, fetchTime);
+  const maxCells = config.data.max_cells;
   const range = calculateRange(config.range, fetchTime);
-  const windows = generateBucketWindows(range, config.bucket.interval);
-
-  if (cellCount > config.data.max_cells) {
+  const cellCount = estimateCellCount(config, fetchTime);
+  const windows = cellCount > maxCells ? null : generateBucketWindows(range, config.bucket.interval, maxCells);
+  if (windows === null) {
     return {
       source: "current",
-      buckets: emptyBuckets(windows, "current"),
-      warning: `This heatmap would render ${cellCount.toLocaleString()} cells. Raise data.max_cells to load it.`,
+      buckets: [],
+      warning: `This heatmap exceeds data.max_cells (${maxCells}). Reduce the range or raise the cell limit.`,
     };
   }
 
@@ -58,14 +60,18 @@ export async function fetchHeatmapBuckets(
       statisticsFallbackReason =
         `No ${config.bucket.value} statistics were available for ${entity.entity}.`;
     } catch (error) {
+      const warning =
+        error instanceof ResponseShapeError
+          ? error.message
+          : "Statistics query failed.";
       if (provider === "statistics") {
         return {
           source: "statistics",
           buckets: emptyBuckets(windows, "statistics"),
-          warning: messageFromError(error, "Statistics query failed."),
+          warning,
         };
       }
-      statisticsFallbackReason = "Statistics query failed.";
+      statisticsFallbackReason = warning;
     }
   }
 
@@ -77,7 +83,6 @@ export async function fetchHeatmapBuckets(
       windows,
       range,
       now,
-      statisticsFallbackReason !== undefined,
     );
     if (statisticsFallbackReason) {
       return {
@@ -118,10 +123,10 @@ async function fetchStatisticsBuckets(
     types: [statType],
   });
   if (!response || typeof response !== "object" || Array.isArray(response)) {
-    throw new Error("Invalid statistics response.");
+    throw new ResponseShapeError("Invalid statistics response.");
   }
   const rows = Object.hasOwn(response, entity.entity) ? response[entity.entity] : [];
-  if (!Array.isArray(rows)) throw new Error("Invalid statistics response.");
+  if (!Array.isArray(rows)) throw new ResponseShapeError("Invalid statistics response.");
   return statisticsRowsToBuckets(windows, rows, config.bucket.value, "empty");
 }
 
@@ -132,7 +137,6 @@ async function fetchHistoryBuckets(
   windows: Array<{ start: Date; end: Date }>,
   range: DateRange,
   now: number,
-  hideFailureDetails = false,
 ): Promise<ProviderResult> {
   const hours = (range.end.getTime() - range.start.getTime()) / 3_600_000;
 
@@ -165,28 +169,22 @@ async function fetchHistoryBuckets(
       `history/period/${range.start.toISOString()}?${query.toString()}&minimal_response&no_attributes`,
     );
     if (!Array.isArray(response) || !response.every(Array.isArray)) {
-      throw new Error("Invalid history response.");
+      return {
+        source: "history",
+        buckets: emptyBuckets(windows, "history"),
+        warning: "Invalid history response.",
+      };
     }
     const rows = response.flat();
     return {
       source: "history",
       buckets: historyRowsToBuckets(windows, rows, config.bucket.value, config.missing.mode, now),
     };
-  } catch (error) {
+  } catch {
     return {
       source: "history",
       buckets: emptyBuckets(windows, "history"),
-      warning: hideFailureDetails
-        ? "History fallback failed."
-        : messageFromError(error, "History fallback failed."),
+      warning: "History fallback failed.",
     };
   }
 }
-
-function messageFromError(error: unknown, fallback: string): string {
-  if (error instanceof Error && error.message) {
-    return error.message;
-  }
-  return fallback;
-}
-
