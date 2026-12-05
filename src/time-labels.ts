@@ -1,3 +1,4 @@
+import { dateTimeFormat } from "./locale";
 import type { BucketInterval } from "./types";
 
 export function formatBucketDate(
@@ -5,7 +6,8 @@ export function formatBucketDate(
   interval: BucketInterval,
   locale?: string,
 ): string {
-  return new Intl.DateTimeFormat(locale, {
+  if (Number.isNaN(date.getTime())) return "";
+  return dateTimeFormat(locale, {
     calendar: "gregory",
     month: "short",
     day: interval === "month" ? undefined : "numeric",
@@ -20,13 +22,14 @@ export function formatRowStart(
   interval: BucketInterval,
   locale?: string,
 ): string {
+  if (Number.isNaN(date.getTime())) return "";
   const options: Intl.DateTimeFormatOptions =
     interval === "month"
       ? { year: "2-digit" }
       : interval === "5minute"
         ? { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }
         : { month: "short", day: "numeric" };
-  return new Intl.DateTimeFormat(locale, { ...options, calendar: "gregory" }).format(date);
+  return dateTimeFormat(locale, { ...options, calendar: "gregory" }).format(date);
 }
 
 export function axisLabelsForInterval(interval?: BucketInterval): { x: string; y: string } {
@@ -66,7 +69,7 @@ export function fiveMinuteElapsedTicks(): AxisTick[] {
 
 /** Short weekday names for a Monday-first week, in the given locale. */
 export function weekdayTickLabels(locale?: string): AxisTick[] {
-  const format = new Intl.DateTimeFormat(locale, { weekday: "short" });
+  const format = dateTimeFormat(locale, { weekday: "short" });
   // Monday, January 1, 2024 anchors a fixed Monday-first week.
   return Array.from({ length: 7 }, (_, col) => ({
     col,
@@ -78,7 +81,7 @@ export function weekdayTickLabels(locale?: string): AxisTick[] {
 /** Short month names at the monthly grid's tick columns, in the given locale. */
 export function monthTickLabels(locale?: string): AxisTick[] {
   // Bucket columns use Date.getMonth(), even when the locale requests another calendar.
-  const format = new Intl.DateTimeFormat(locale, { month: "short", calendar: "gregory" });
+  const format = dateTimeFormat(locale, { month: "short", calendar: "gregory" });
   const columns = [0, 3, 6, 9, 11];
   return columns.map((col, index) => ({
     col,

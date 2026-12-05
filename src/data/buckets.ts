@@ -270,9 +270,14 @@ function aggregateValues(
 
   switch (requestedValue) {
     case "min":
-      return Math.min(...values.map((sample) => sample.value));
-    case "max":
-      return Math.max(...values.map((sample) => sample.value));
+    case "max": {
+      const compare = requestedValue === "min" ? Math.min : Math.max;
+      let extreme = values[0]!.value;
+      for (const sample of values) {
+        extreme = compare(extreme, sample.value);
+      }
+      return extreme;
+    }
     case "last":
     case "state": {
       const latest = values.reduce((selected, sample) =>

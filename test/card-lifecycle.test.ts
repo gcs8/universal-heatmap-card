@@ -20,6 +20,11 @@ interface Internals {
   render(): unknown;
   _normalized: NormalizedConfig;
   _activeIndex: number;
+  _debug: boolean;
+  _loadSeq: number;
+  _visibleForLoad: boolean;
+  _deferredLoadPending: boolean;
+  updated(changed: Map<string, unknown>): void;
   _buckets: BucketValue[];
   _scale?: ScaleModel;
   _warning?: string;
@@ -375,6 +380,242 @@ describe("card load ownership", () => {
   });
 });
 
+describe("card configuration and cache lifecycle", () => {
+  it("keeps the previous config, cache and pending request after a rejected config", async () => {
+    const card = new UniversalHeatmapCard();
+    const state = inside(card);
+    card.setConfig({ entities: ["sensor.a", "sensor.b"], data: { defer_until_visible: false } });
+    const pending = deferred<ProviderResult>();
+    card.hass = { states: {}, callWS: vi.fn() };
+    vi.mocked(fetchHeatmapBuckets).mockReturnValueOnce(pending.promise);
+    const b = cacheB(card);
+    const load = select(card, 0);
+    const { _loadSeq, _inFlightKey, _normalized } = state;
+    expect(() => card.setConfig({ debug: true })).toThrow(/requires entity/);
+    expect(state._debug).toBe(false);
+    expect(state._loadSeq).toBe(_loadSeq);
+    expect(state._inFlightKey).toBe(_inFlightKey);
+    expect(state._normalized).toBe(_normalized);
+    card.hass = { ...card.hass, states: {} };
+    state.updated(new Map([["hass", undefined]]));
+    pending.resolve(result(11));
+    await load;
+    expect(state._buckets[0]?.value).toBe(11);
+    await select(card, 1);
+    expect(state._buckets).toBe(b.buckets);
+    expect(fetchHeatmapBuckets).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["resolve", "reject"] as const)("ignores a detached request that settles with %s and waits for visibility again", async (completion) => {
+    let intersect!: () => void;
+    vi.stubGlobal("IntersectionObserver", class {
+      observe() {}
+      disconnect() {}
+      constructor(callback: IntersectionObserverCallback) {
+        intersect = () => callback([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+      }
+    });
+    vi.spyOn(LitElement.prototype, "connectedCallback").mockImplementation(() => {});
+    vi.spyOn(LitElement.prototype, "disconnectedCallback").mockImplementation(() => {});
+    const card = cardFixture();
+    const state = inside(card);
+    state._normalized.data.defer_until_visible = true;
+    const old = deferred<ProviderResult>();
+    vi.mocked(fetchHeatmapBuckets).mockReturnValueOnce(old.promise).mockResolvedValueOnce(result(12));
+    card.connectedCallback();
+    expect(state._deferredLoadPending).toBe(true);
+    const oldIntersection = intersect;
+    card.disconnectedCallback();
+    expect(state._deferredLoadPending).toBe(false);
+    card.connectedCallback();
+    oldIntersection();
+    expect(state._visibleForLoad).toBe(false);
+    intersect();
+    await tick();
+    expect(state._loading).toBe(true);
+    card.disconnectedCallback();
+    expect(state._loading).toBe(false);
+    expect(state._inFlightKey).toBeUndefined();
+    expect(state._visibleForLoad).toBe(false);
+    expect(state._deferredLoadPending).toBe(false);
+    card.connectedCallback();
+    if (completion === "resolve") old.resolve(result(2));
+    else old.reject(new Error("old request failed"));
+    await tick();
+    expect(state._buckets).toEqual([]);
+    expect(state._error).toBeUndefined();
+    expect(state._cache.size).toBe(0);
+    expect(fetchHeatmapBuckets).toHaveBeenCalledTimes(1);
+    intersect();
+    await tick();
+    expect(state._buckets[0]?.value).toBe(12);
+    expect(fetchHeatmapBuckets).toHaveBeenCalledTimes(2);
+    card.disconnectedCallback();
+    expect(state._deferredLoadPending).toBe(false);
+  });
+
+  it("skips a queued load and ignores new load requests while detached", async () => {
+    vi.spyOn(LitElement.prototype, "disconnectedCallback").mockImplementation(() => {});
+    const card = cardFixture();
+    const state = inside(card);
+    state._normalized.data.max_concurrent_requests = 1;
+    const blocker = deferred<void>();
+    const blocked = scheduleHeatmapRequest(() => blocker.promise, { maxConcurrent: 1 });
+    const queued = select(card, 0);
+    card.disconnectedCallback();
+    state._requestActiveSeriesLoad();
+    blocker.resolve();
+    await Promise.all([blocked, queued]);
+    await tick();
+    expect(fetchHeatmapBuckets).not.toHaveBeenCalled();
+    expect(state._loading).toBe(false);
+  });
+
+  it("evicts the least recently used of 64 series, including after a cache hit", async () => {
+    const card = cardFixture();
+    const state = inside(card);
+    state._normalized = normalizeConfig({
+      entities: Array.from({ length: 65 }, (_, i) => `sensor.series_${i}`),
+      data: { refresh_interval: 0 },
+    });
+    vi.mocked(fetchHeatmapBuckets).mockResolvedValue(result(1));
+    for (let index = 0; index < 64; index++) await select(card, index);
+    await select(card, 0);
+    await select(card, 64);
+    expect(state._cache.size).toBe(64);
+    await select(card, 0);
+    expect(fetchHeatmapBuckets).toHaveBeenCalledTimes(65);
+    await select(card, 1);
+    expect(fetchHeatmapBuckets).toHaveBeenCalledTimes(66);
+    const oldestKey = state._seriesCacheKey(state._normalized, state._normalized.entities[3]!);
+    state._cache.get(oldestKey)!.loadedAt = 0;
+    state._normalized.data.refresh_interval = 60;
+    await select(card, 3);
+    await select(card, 2);
+    await select(card, 3);
+    expect(fetchHeatmapBuckets).toHaveBeenCalledTimes(68);
+    expect(state._cache.size).toBe(64);
+  });
+
+  it("retries empty warnings with refresh disabled and retains the last successful cache entry", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-05-01T12:00:00Z"));
+      const card = cardFixture();
+      const state = inside(card);
+      state._normalized.data.refresh_interval = 0;
+      const failure = result(1, "Query failed");
+      failure.buckets[0]!.value = null;
+      const success = result(0, "Partial data");
+      vi.mocked(fetchHeatmapBuckets)
+        .mockResolvedValueOnce(failure)
+        .mockResolvedValueOnce(success)
+        .mockResolvedValueOnce(failure);
+      await select(card, 0);
+      expect(state._warning).toBe(failure.warning);
+      expect(state._cache.size).toBe(0);
+      // Repeated hass updates during the backoff window must not storm the provider.
+      for (let i = 0; i < 10; i++) {
+        await select(card, 0);
+      }
+      expect(fetchHeatmapBuckets).toHaveBeenCalledTimes(1);
+      // After the 60s backoff expires, retry succeeds even with refresh_interval: 0.
+      vi.advanceTimersByTime(60_000);
+      await select(card, 0);
+      await select(card, 0);
+      expect(fetchHeatmapBuckets).toHaveBeenCalledTimes(2);
+      const cached = Array.from(state._cache.values())[0]!;
+      cached.loadedAt = 0;
+      state._normalized.data.refresh_interval = 1;
+      await select(card, 0);
+      expect(Array.from(state._cache.values())).toEqual([cached]);
+      expect(cached.result).toBe(success);
+      expect(cached.loadedAt).toBe(0);
+      expect(state._warning).toBe(failure.warning);
+      // Repeated hass updates after a stale-refresh failure also stay backed off.
+      for (let i = 0; i < 10; i++) {
+        await select(card, 0);
+      }
+      expect(fetchHeatmapBuckets).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("caches static config-limit warnings across repeated hass updates", async () => {
+    const card = cardFixture();
+    const state = inside(card);
+    state._normalized.data.refresh_interval = 0;
+    const configLimit: ProviderResult = {
+      source: "current",
+      buckets: [],
+      warning: "This heatmap would render 10,000 cells. Raise data.max_cells to load it.",
+    };
+    vi.mocked(fetchHeatmapBuckets).mockResolvedValue(configLimit);
+    for (let i = 0; i < 10; i++) {
+      await select(card, 0);
+    }
+    expect(fetchHeatmapBuckets).toHaveBeenCalledTimes(1);
+    expect(state._cache.size).toBe(1);
+    expect(state._warning).toBe(configLimit.warning);
+  });
+
+  it("caches empty results when the provider reported no warning", async () => {
+    const card = cardFixture();
+    const empty: ProviderResult = { source: "statistics", buckets: [] };
+    vi.mocked(fetchHeatmapBuckets).mockResolvedValue(empty);
+    await select(card, 0);
+    await select(card, 0);
+    expect(inside(card)._buckets).toBe(empty.buckets);
+    expect(fetchHeatmapBuckets).toHaveBeenCalledTimes(1);
+  });
+
+  it("redraws localized labels on a fresh cache hit only when the language changes", async () => {
+    const card = new UniversalHeatmapCard();
+    card.setConfig({ entity: "sensor.a", bucket: { interval: "day" }, data: { refresh_interval: 0 } });
+    card.hass = { states: {}, callWS: vi.fn(), locale: { language: "en-US" } };
+    const state = inside(card);
+    const { ctx } = canvasFixture(card);
+    Object.defineProperty(card, "updateComplete", { value: Promise.resolve(true) });
+    vi.mocked(fetchHeatmapBuckets).mockResolvedValue(result(1));
+    await select(card, 0);
+    state._drawHeatmap();
+    expect(ctx.fillText.mock.calls.some(([label]) => label === "Mon")).toBe(true);
+    ctx.fillText.mockClear();
+    card.hass = { ...card.hass, locale: { language: "de_DE" } };
+    state.updated(new Map([["hass", undefined]]));
+    await tick();
+    const monday = new Intl.DateTimeFormat("de-DE", { weekday: "short" }).format(new Date(2024, 0, 1));
+    expect(ctx.fillText.mock.calls.some(([label]) => label === monday)).toBe(true);
+    ctx.fillText.mockClear();
+    state.updated(new Map([["hass", undefined]]));
+    await tick();
+    expect(ctx.fillText).not.toHaveBeenCalled();
+    expect(fetchHeatmapBuckets).toHaveBeenCalledTimes(1);
+  });
+
+  it("summarizes 150,000 buckets with the observed extrema and latest value", () => {
+    const state = inside(cardFixture());
+    const bucket = result(4).buckets[0]!;
+    state._buckets = Array(150_000).fill(bucket);
+    state._buckets[123] = { ...bucket, value: -9 };
+    state._buckets[149_998] = { ...bucket, value: 71 };
+    state._scale = buildScale([bucket], {});
+    expect(state._renderSummary()).toMatchObject({ values: ["-9", "71", "4"] });
+  });
+
+  it.each([
+    [0, -2, 1, 1],
+    [-1, 0, 1, 1],
+    [3.8, 6.1, 3, 5],
+    [9, 2.2, 4, 2],
+  ])("bounds grid minimums %s and %s", (min_rows, min_columns, rows, columns) => {
+    const card = new UniversalHeatmapCard();
+    card.setConfig({ entity: "sensor.a", grid_options: { rows: 4.9, columns: 5.7, min_rows, min_columns } });
+    expect(card.getGridOptions()).toEqual({ rows: 4, columns: 5, min_rows: rows, min_columns: columns });
+  });
+});
+
 describe("card geometry and resize lifecycle", () => {
   it.each([
     { interval: "hour" as const, width: 208 },
@@ -574,6 +815,50 @@ describe("card geometry and resize lifecycle", () => {
     expect(observers).toHaveLength(2);
     expect(observers[1]!.observe).toHaveBeenCalledWith(card);
     card.disconnectedCallback();
+  });
+
+  it.each([["de_DE", "de-DE"], ["bad language", undefined]])("draws hourly axis and tile labels with locale %j", (language, expected) => {
+    const card = cardFixture();
+    const state = inside(card);
+    const { ctx } = canvasFixture(card, 1000);
+    state._normalized.tiles.show_values = true;
+    card.hass = { ...card.hass!, locale: { language: expected } };
+    state._drawHeatmap();
+    const labels = ctx.fillText.mock.calls.map(([label]) => label);
+    expect(ctx.strokeText).toHaveBeenCalled();
+    ctx.fillText.mockClear();
+    card.hass = { ...card.hass, locale: { language } };
+    state._drawHeatmap();
+    expect(ctx.fillText.mock.calls.map(([label]) => label)).toEqual(labels);
+  });
+
+  it("preserves a hidden bitmap and draws pending changes when the same width returns", () => {
+    let notify!: () => void;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { notify = callback; }
+      observe() {}
+    });
+    const card = cardFixture();
+    const state = inside(card);
+    const { wrap, canvas, ctx } = canvasFixture(card, 0);
+    state._setupResizeObserver();
+    state._drawHeatmap();
+    expect(canvas.width).toBe(0);
+    wrap.clientWidth = 340;
+    notify();
+    expect(canvas.width).toBe(680);
+    ctx.clearRect.mockClear();
+    const draw = vi.spyOn(state, "_drawHeatmap");
+    wrap.clientWidth = 0;
+    notify();
+    expect(draw).not.toHaveBeenCalled();
+    state._drawHeatmap();
+    expect(canvas.width).toBe(680);
+    expect(ctx.clearRect).not.toHaveBeenCalled();
+    wrap.clientWidth = 340;
+    notify();
+    notify();
+    expect(ctx.clearRect).toHaveBeenCalledTimes(1);
   });
 
   it("gracefully connects without ResizeObserver", () => {

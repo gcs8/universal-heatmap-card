@@ -26,6 +26,7 @@ import {
   SECTION_MIN_COLUMNS,
   SECTION_MIN_ROWS,
 } from "./layout";
+import { dateTimeFormat, numberFormat } from "./locale";
 import { buildScale, colorForValue, formatValue, legendGradient, parseColor } from "./scale";
 import {
   axisLabelsForInterval,
@@ -51,6 +52,13 @@ import {
 } from "./types";
 
 const EDITOR_TAG = `${CARD_TAG}-editor`;
+
+const MAX_CACHE_ENTRIES = 64;
+const TRANSIENT_WARNING_BACKOFF_MS = 60_000;
+
+interface WarningBackoffEntry extends CachedSeries {
+  retryAfter: number;
+}
 
 interface CachedSeries {
   result: ProviderResult;
@@ -90,34 +98,38 @@ export class UniversalHeatmapCard extends LitElement {
   private _tooltip?: TooltipState;
   private _tileValuesOverride?: boolean;
   private _cache = new Map<string, CachedSeries>();
+  private _warningBackoff = new Map<string, WarningBackoffEntry>();
   private _debug = false;
+  private _disconnected = false;
   private _deferredLoadPending = false;
   private _inFlightKey?: string;
   private _visibleForLoad = typeof globalThis.IntersectionObserver === "undefined";
   private _visibilityObserver?: IntersectionObserver;
   private _resizeObserver?: ResizeObserver;
   private _loadSeq = 0;
-  private _disconnected = false;
   private _renderLayout?: HeatmapRenderLayout;
   private _placement?: GridPlacement;
+  private _drawPendingForWidth = false;
+  private _lastDrawnLocale?: string;
   private _cellFormatCache = new Map<string, Intl.NumberFormat>();
 
   setConfig(config: HeatmapCardConfig): void {
+    let normalized = normalizeConfig(config, this.hass, this._activeIndex);
     const previousEntity = this._normalized?.entities[this._activeIndex]?.entity;
+    const resolvedIndex = this._resolveActiveIndex(normalized, previousEntity);
+    if (resolvedIndex !== this._activeIndex) {
+      // Preset inference follows the selected entity when the list is reordered.
+      normalized = normalizeConfig(config, this.hass, resolvedIndex);
+    }
+
     this._config = config;
+    this._normalized = normalized;
+    this._activeIndex = resolvedIndex;
     this._debug = isDebugEnabled(config);
     this._cache.clear();
+    this._warningBackoff.clear();
     this._inFlightKey = undefined;
     this._loadSeq += 1;
-    this._normalized = normalizeConfig(config, this.hass, this._activeIndex);
-    const resolvedIndex = this._resolveActiveIndex(previousEntity);
-    if (resolvedIndex !== this._activeIndex) {
-      // The active entity drives preset inference, so re-normalize once the
-      // index has moved instead of leaving the previous entity's preset in
-      // place until the next update.
-      this._activeIndex = resolvedIndex;
-      this._normalized = normalizeConfig(config, this.hass, resolvedIndex);
-    }
     this._tileValuesOverride = undefined;
     this._tooltip = undefined;
     debugLog(this._debug, "config applied", {
@@ -143,11 +155,11 @@ export class UniversalHeatmapCard extends LitElement {
     const explicitColumns = this._config?.grid_options?.columns;
     const rows =
       typeof explicitRows === "number" && Number.isFinite(explicitRows)
-        ? Math.max(1, explicitRows)
+        ? Math.max(1, Math.floor(explicitRows))
         : this._estimatedGridRows();
     const columns =
       typeof explicitColumns === "number" && Number.isFinite(explicitColumns)
-        ? Math.max(1, explicitColumns)
+        ? Math.max(1, Math.floor(explicitColumns))
         : SECTION_DEFAULT_COLUMNS;
     const explicitMinRows = this._config?.grid_options?.min_rows;
     const explicitMinColumns = this._config?.grid_options?.min_columns;
@@ -157,11 +169,11 @@ export class UniversalHeatmapCard extends LitElement {
       columns,
       min_rows:
         typeof explicitMinRows === "number" && Number.isFinite(explicitMinRows)
-          ? Math.min(explicitMinRows, rows)
+          ? Math.max(1, Math.min(Math.floor(explicitMinRows), rows))
           : Math.min(SECTION_MIN_ROWS, rows),
       min_columns:
         typeof explicitMinColumns === "number" && Number.isFinite(explicitMinColumns)
-          ? Math.min(explicitMinColumns, columns)
+          ? Math.max(1, Math.min(Math.floor(explicitMinColumns), columns))
           : Math.min(SECTION_MIN_COLUMNS, columns),
     };
   }
@@ -179,6 +191,8 @@ export class UniversalHeatmapCard extends LitElement {
     this._loadSeq += 1;
     this._inFlightKey = undefined;
     this._loading = false;
+    this._deferredLoadPending = false;
+    this._visibleForLoad = false;
     this._visibilityObserver?.disconnect();
     this._visibilityObserver = undefined;
     this._resizeObserver?.disconnect();
@@ -216,7 +230,10 @@ export class UniversalHeatmapCard extends LitElement {
       changed.has("_buckets") ||
       changed.has("_loading") ||
       changed.has("_tileValuesOverride") ||
-      changed.has("_warning")
+      changed.has("_warning") ||
+      (changed.has("hass") &&
+        this._lastDrawnLocale !== undefined &&
+        this._lastDrawnLocale !== (this.hass?.locale?.language ?? ""))
     ) {
       void this.updateComplete.then(() => this._drawHeatmap());
     }
@@ -411,19 +428,23 @@ export class UniversalHeatmapCard extends LitElement {
       return nothing;
     }
 
-    const values = this._buckets
-      .map((bucket) => bucket.value)
-      .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
-
-    if (values.length === 0) {
+    let min = Infinity;
+    let max = -Infinity;
+    let latest: number | null = null;
+    for (const { value } of this._buckets) {
+      if (value !== null) {
+        latest = value;
+        if (Number.isFinite(value)) {
+          min = Math.min(min, value);
+          max = Math.max(max, value);
+        }
+      }
+    }
+    if (min === Infinity) {
       return html`<div class="summary">No bucket data loaded.</div>`;
     }
 
     const locale = this.hass?.locale?.language;
-    const min = Math.min(...values);
-    const max = Math.max(...values);
-    const latest = [...this._buckets].reverse().find((bucket) => bucket.value !== null)?.value ?? null;
-
     return html`
       <div class="summary" aria-live="polite">
         <span>Low ${formatValue(min, this._scale, locale)}</span>
@@ -490,6 +511,8 @@ export class UniversalHeatmapCard extends LitElement {
     }
     const cached = this._cache.get(cacheKey);
     if (cached && this._isCacheFresh(cached, config.data.refresh_interval)) {
+      this._cache.delete(cacheKey);
+      this._cache.set(cacheKey, cached);
       // Showing a cached series supersedes any load still in flight for a
       // previous selection. Without this bump that response would pass the
       // sequence check and land its buckets under this entity's title.
@@ -510,6 +533,23 @@ export class UniversalHeatmapCard extends LitElement {
       this._error = undefined;
       this._loading = false;
       return;
+    }
+    const backoff = this._warningBackoff.get(cacheKey);
+    if (backoff) {
+      if (Date.now() < backoff.retryAfter) {
+        this._warningBackoff.delete(cacheKey);
+        this._warningBackoff.set(cacheKey, backoff);
+        this._loadSeq += 1;
+        this._inFlightKey = undefined;
+        this._buckets = backoff.result.buckets;
+        this._scale = backoff.scale;
+        this._displayedSeriesKey = cacheKey;
+        this._warning = backoff.result.warning;
+        this._error = undefined;
+        this._loading = false;
+        return;
+      }
+      this._warningBackoff.delete(cacheKey);
     }
     if (this._inFlightKey === cacheKey) {
       debugLog(this._debug, "load already in flight", {
@@ -570,7 +610,35 @@ export class UniversalHeatmapCard extends LitElement {
         ? buildScale(result.buckets, { ...config.scale, ...activeEntity.scale })
         : undefined;
       const scaleMs = this._debug ? roundMs(debugNow() - scaleStart) : 0;
-      this._cache.set(cacheKey, { result, scale, loadedAt: Date.now() });
+      const hasData = result.buckets.some((bucket) => bucket.value !== null);
+      const isTransientEmptyWarning =
+        Boolean(result.warning) && !hasData && !this._isStaticConfigWarning(result);
+      if (!isTransientEmptyWarning) {
+        this._warningBackoff.delete(cacheKey);
+        // Refreshes and cache hits both move the key to the newest end of the map.
+        this._cache.delete(cacheKey);
+        this._cache.set(cacheKey, { result, scale, loadedAt: Date.now() });
+        if (this._cache.size > MAX_CACHE_ENTRIES) {
+          this._cache.delete(this._cache.keys().next().value!);
+        }
+      } else {
+        const now = Date.now();
+        const refreshMs = config.data.refresh_interval * 1000;
+        const backoffMs =
+          refreshMs > 0
+            ? Math.min(refreshMs, TRANSIENT_WARNING_BACKOFF_MS)
+            : TRANSIENT_WARNING_BACKOFF_MS;
+        this._warningBackoff.delete(cacheKey);
+        this._warningBackoff.set(cacheKey, {
+          result,
+          scale,
+          loadedAt: now,
+          retryAfter: now + backoffMs,
+        });
+        if (this._warningBackoff.size > MAX_CACHE_ENTRIES) {
+          this._warningBackoff.delete(this._warningBackoff.keys().next().value!);
+        }
+      }
       this._buckets = result.buckets;
       this._scale = scale;
       this._displayedSeriesKey = cacheKey;
@@ -678,7 +746,8 @@ export class UniversalHeatmapCard extends LitElement {
     }
 
     this._visibilityObserver = new IntersectionObserver(
-      (entries) => {
+      (entries, observer) => {
+        if (observer !== this._visibilityObserver) return;
         const visible = entries.some((entry) => entry.isIntersecting || entry.intersectionRatio > 0);
         if (visible === this._visibleForLoad) {
           return;
@@ -706,13 +775,10 @@ export class UniversalHeatmapCard extends LitElement {
     }
 
     this._resizeObserver = new ResizeObserver(() => {
-      const layout = this._renderLayout;
-      if (!layout) {
-        return;
-      }
-      const wrap = this.renderRoot.querySelector(".canvas-wrap");
-      const width = canvasWidthForContainer(wrap?.clientWidth ?? layout.width);
-      if (width !== layout.width) {
+      const wrap = this.renderRoot?.querySelector(".canvas-wrap");
+      if (!wrap || wrap.clientWidth <= 0) return;
+      const width = canvasWidthForContainer(wrap.clientWidth);
+      if (this._drawPendingForWidth || (this._renderLayout && width !== this._renderLayout.width)) {
         this._drawHeatmap();
       }
     });
@@ -744,6 +810,17 @@ export class UniversalHeatmapCard extends LitElement {
     return Date.now() - cached.loadedAt < refreshInterval * 1000;
   }
 
+  private _isStaticConfigWarning(result: ProviderResult): boolean {
+    if (!result.warning) {
+      return false;
+    }
+    return (
+      result.source === "current" ||
+      result.warning.includes("data.raw_history_hours") ||
+      result.warning.includes("does not expose callApi")
+    );
+  }
+
   private _drawHeatmap(): void {
     const canvas = this.renderRoot?.querySelector("canvas");
     if (!canvas) {
@@ -755,6 +832,7 @@ export class UniversalHeatmapCard extends LitElement {
       return;
     }
     if (!this._scale) {
+      this._drawPendingForWidth = false;
       this._renderLayout = undefined;
       this._placement = undefined;
       this._tooltip = undefined;
@@ -764,8 +842,13 @@ export class UniversalHeatmapCard extends LitElement {
     }
     const drawStart = this._debug ? debugNow() : 0;
 
-    const canvasWrap = canvas.parentElement;
-    const width = canvasWidthForContainer(canvasWrap?.clientWidth ?? 320);
+    const containerWidth = canvas.parentElement?.clientWidth ?? 320;
+    if (containerWidth <= 0) {
+      this._drawPendingForWidth = true;
+      return;
+    }
+    this._drawPendingForWidth = false;
+    const width = canvasWidthForContainer(containerWidth);
     const maxCanvasHeight = this._boundedCanvasHeight();
     const layout = this._calculateLayout(width, maxCanvasHeight);
     const ratio = window.devicePixelRatio || 1;
@@ -804,6 +887,7 @@ export class UniversalHeatmapCard extends LitElement {
     }
 
     this._renderLayout = layout;
+    this._lastDrawnLocale = this.hass?.locale?.language ?? "";
     debugLog(this._debug, "draw complete", {
       buckets: this._buckets.length,
       cols: layout.cols,
@@ -932,7 +1016,7 @@ export class UniversalHeatmapCard extends LitElement {
       if (this._cellFormatCache.size >= 8) {
         this._cellFormatCache.clear();
       }
-      format = new Intl.NumberFormat(this.hass?.locale?.language, options);
+      format = numberFormat(this.hass?.locale?.language, options);
       this._cellFormatCache.set(key, format);
     }
     return format;
@@ -1159,20 +1243,11 @@ export class UniversalHeatmapCard extends LitElement {
     this._activeIndex = index;
   }
 
-  private _resolveActiveIndex(previousEntity: string | undefined): number {
-    if (!this._normalized) {
-      return 0;
-    }
+  private _resolveActiveIndex(config: NormalizedConfig, previousEntity: string | undefined): number {
     if (previousEntity) {
-      const matchingIndex = this._normalized.entities.findIndex(
-        (entity) => entity.entity === previousEntity,
-      );
-      if (matchingIndex >= 0) {
-        return matchingIndex;
-      }
-      return 0;
+      return Math.max(0, config.entities.findIndex((entity) => entity.entity === previousEntity));
     }
-    return Math.min(this._activeIndex, Math.max(0, this._normalized.entities.length - 1));
+    return Math.min(this._activeIndex, config.entities.length - 1);
   }
 
   private _previousEntity(): void {
@@ -1320,7 +1395,7 @@ export class UniversalHeatmapCard extends LitElement {
   }
 
   private _formatHour(date: Date): string {
-    const parts = new Intl.DateTimeFormat(this.hass?.locale?.language, {
+    const parts = dateTimeFormat(this.hass?.locale?.language, {
       hour: "numeric",
     }).formatToParts(date);
     return parts
@@ -1794,14 +1869,18 @@ declare global {
   }
 }
 
-window.customCards = window.customCards ?? [];
-window.customCards.push({
-  type: CARD_TAG,
-  name: CARD_NAME,
-  preview: true,
-  description: "Canvas heatmaps for Home Assistant recorder statistics and short history ranges.",
-  documentationURL: "https://github.com/gcs8/universal-heatmap-card",
-});
+if (typeof window !== "undefined") {
+  const cards = window.customCards ??= [];
+  if (!cards.some((entry) => entry?.type === CARD_TAG)) {
+    cards.push({
+      type: CARD_TAG,
+      name: CARD_NAME,
+      preview: true,
+      description: "Canvas heatmaps for Home Assistant recorder statistics and short history ranges.",
+      documentationURL: "https://github.com/gcs8/universal-heatmap-card",
+    });
+  }
+}
 
 console.info(
   `%c${CARD_NAME}%c ${CARD_VERSION}`,

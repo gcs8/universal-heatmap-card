@@ -47,6 +47,25 @@ describe("time labels", () => {
     expect(ticks.every((tick) => tick.align === "center")).toBe(true);
   });
 
+  it.each([
+    ["en_US", "en-US"],
+    ["de_DE", "de-DE"],
+    ["", undefined],
+    ["bad language", undefined],
+  ])("formats dates and ticks with locale %j", (language, expected) => {
+    const date = new Date(2026, 4, 1, 4, 5);
+    expect(formatBucketDate(date, "5minute", language)).toBe(formatBucketDate(date, "5minute", expected));
+    expect(formatRowStart(date, "day", language)).toBe(formatRowStart(date, "day", expected));
+    expect(weekdayTickLabels(language)).toEqual(weekdayTickLabels(expected));
+    expect(monthTickLabels(language)).toEqual(monthTickLabels(expected));
+  });
+
+  it("leaves invalid bucket and row dates unlabeled", () => {
+    const date = new Date(NaN);
+    expect(formatBucketDate(date, "hour")).toBe("");
+    expect(formatRowStart(date, "hour")).toBe("");
+  });
+
   const locales = [
     "en-US",
     "de-DE",

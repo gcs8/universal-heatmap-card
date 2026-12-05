@@ -51,6 +51,16 @@ describe("statisticsRowsToBuckets", () => {
 });
 
 describe("historyRowsToBuckets", () => {
+  it.each([["min", -7], ["max", 81]] as const)("finds the %s of 150,000 samples in one bucket", (operation, expected) => {
+    const start = new Date(2026, 0, 1);
+    const at = start.toISOString();
+    const rows = Array(150_000).fill({ state: "2", last_changed: at });
+    rows[149_998] = { state: "-7", last_changed: at };
+    rows[149_999] = { state: "81", last_changed: at };
+    const buckets = historyRowsToBuckets([{ start, end: new Date(2026, 0, 2) }], rows, operation, "empty");
+    expect(buckets[0]?.value).toBe(expected);
+  });
+
   it("aggregates raw numeric history", () => {
     const windows = generateBucketWindows(
       {

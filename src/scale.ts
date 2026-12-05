@@ -1,3 +1,4 @@
+import { numberFormat } from "./locale";
 import type { BucketValue, ColorStop, ScaleConfig, ScaleModel } from "./types";
 
 const DEFAULT_STOPS: ColorStop[] = [
@@ -118,7 +119,7 @@ export function formatValue(value: number | null, scale: ScaleModel, locale?: st
 
   const absolute = Math.abs(value);
   const maximumFractionDigits = absolute >= 100 ? 0 : absolute >= 10 ? 1 : 2;
-  const formatted = new Intl.NumberFormat(locale, {
+  const formatted = numberFormat(locale, {
     maximumFractionDigits,
   }).format(value);
 
