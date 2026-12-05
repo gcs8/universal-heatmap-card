@@ -2,10 +2,7 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { basename, dirname, join } from "node:path";
-
-import { parse as parseShell, walk } from "sh-syntax/sync";
-import { parse as parseYaml } from "yaml";
+import { dirname, join } from "node:path";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -43,119 +40,254 @@ function checkHacsBundle(errors) {
 
 const isMapping = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
-function literalWord(parts, quoted = false) {
-  let value = "";
-  for (const part of parts) {
-    if (part.type === "Lit") {
-      value += part.value.replace(quoted ? /\\(["$`\\])/g : /\\(.)/gs, "$1");
-    } else if (part.type === "SglQuoted" && !part.dollar) {
-      value += part.value;
-    } else if (part.type === "DblQuoted") {
-      const inner = literalWord(part.parts ?? [], true);
-      if (inner === undefined) return undefined;
-      value += inner;
-    } else {
-      return undefined;
-    }
+// Only the workflow's single-line scalars and flat flow collections are supported.
+const mappingEntry = /^("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[\w.-]+|<<):(?:[ \t]+|$)(.*)$/;
+
+function scalar(text) {
+  if (/^['"]/.test(text)) {
+    if (text.startsWith('"')) return JSON.parse(text);
+    if (!/^'(?:[^']|'')*'$/.test(text)) throw Error("unsupported single-quoted scalar");
+    return text.slice(1, -1).replaceAll("''", "'");
   }
-  return value;
+  if (/^[&*!]/.test(text)) throw Error("YAML anchor, alias and tag syntax is unsupported");
+  if (/^[\[\]{},|>@\x60%?#]/.test(text) || /:(?:\s|$)/.test(text)) throw Error("unsupported YAML scalar");
+  if (text === "false" || text === "true") return text === "true";
+  if (/^(?:0|[1-9]\d*)$/.test(text)) return Number(text);
+  return text;
 }
 
-// npm accepts config options before or after the subcommand. These options consume a value.
-const npmValueOptions = new Set(`
-  --_auth --access --also --audit-level --auth-type --before --ca --cache --cache-max --cache-min
-  --cafile --call --cert --cidr --cpu --depth --diff --diff-dst-prefix --diff-src-prefix --diff-unified
-  --editor --enjoy-by --expect-result-count --fetch-retries --fetch-retry-factor --fetch-retry-maxtimeout
-  --fetch-retry-mintimeout --fetch-timeout --git --globalconfig --heading --https-proxy --include
-  --init-author-email --init-author-name --init-author-url --init-license --init-module --init-version
-  --install-strategy --key --libc --local-address --location --lockfile-version --loglevel --logs-dir
-  --logs-max --maxsockets --message --node-options --noproxy --omit --only --os --otp --package
-  --pack-destination --prefix --preid --provenance-file --proxy --reg --registry --replace-registry-host
-  --save-prefix --sbom-format --sbom-type --scope --script-shell --searchexclude --searchlimit
-  --searchopts --searchstaleness --shell --tag --tag-version-prefix --umask --user-agent --userconfig
-  --viewer --which --workspace -c -C -L -m -w
-`.trim().split(/\s+/));
+function put(mapping, rawKey, value) {
+  const key = scalar(rawKey);
+  if (key === "<<") throw Error("YAML merge keys are unsupported");
+  if (typeof key !== "string" || !/^[\w.-]+$/.test(key)) throw Error("unsupported YAML key");
+  if (Object.hasOwn(mapping, key)) throw Error("duplicate YAML key " + key);
+  mapping[key] = value;
+}
 
-function checkPackageCommand(args, report) {
-  const [executable, ...words] = args.map((word) => literalWord(word.parts));
-  const command = basename(executable ?? "");
-  if (command === "npx") {
-    report("use project scripts for package commands.");
+// Consume a complete quoted token before looking for a comment or flow delimiter.
+const yamlToken = /"(?:\\.|[^"\\])*"|'(?:''|[^'])*'|./gy;
+
+function splitYaml(text, flow = false) {
+  const parts = [];
+  let start = 0;
+  for (const match of text.matchAll(yamlToken)) {
+    const token = match[0];
+    if (token === "#" && (match.index === 0 || /\s/.test(text[match.index - 1]))) {
+      return [...parts, text.slice(start, match.index).trimEnd()];
+    }
+    if (flow && /^[\[\]{}]$/.test(token)) throw Error("nested flow collections are unsupported");
+    if (flow && token === ",") {
+      parts.push(text.slice(start, match.index).trim());
+      start = match.index + 1;
+    }
   }
-  if (command !== "npm") return;
+  return [...parts, text.slice(start).trim()];
+}
 
-  const delimiter = words.indexOf("--");
-  const options = delimiter < 0 ? words : words.slice(0, delimiter);
-  const positional = [];
-  let ignoreScripts = false;
-  for (let i = 0; i < options.length; i++) {
-    const word = options[i];
-    if (word === "--ignore-scripts" || word === "--ignore-scripts=true") {
-      ignoreScripts = true;
-      if (word === "--ignore-scripts" && ["true", "false"].includes(options[i + 1])) {
-        ignoreScripts = options[++i] === "true";
+function inlineValue(text) {
+  if (!text.startsWith("[") && !text.startsWith("{")) return scalar(text);
+  const sequence = text.startsWith("[");
+  if (!text.endsWith(sequence ? "]" : "}")) throw Error("unterminated flow collection");
+  const items = text.slice(1, -1).trim();
+  const result = sequence ? [] : Object.create(null);
+  for (const item of items ? splitYaml(items, true) : []) {
+    if (!item) throw Error("expected a flow item");
+    if (sequence) result.push(scalar(item));
+    else {
+      const entry = mappingEntry.exec(item);
+      if (!entry || !entry[2]) throw Error("expected a simple flow mapping entry");
+      put(result, entry[1], scalar(entry[2]));
+    }
+  }
+  return result;
+}
+
+function parseYaml(text) {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  let pos = 0;
+  const indentation = (line) => line.length - line.trimStart().length;
+  const isItem = (line) => /^-(?: +|$)/.test(line);
+
+  function peek() {
+    while (pos < lines.length && /^ *(?:#.*)?$/.test(lines[pos])) pos++;
+    if (pos === lines.length) return null;
+    if (/^ *[^\S ]/.test(lines[pos])) throw Error("indentation must use spaces");
+    return { indent: indentation(lines[pos]), text: splitYaml(lines[pos].trimStart())[0] };
+  }
+
+  function blockScalar(indent, style) {
+    const body = [];
+    let base;
+    while (pos < lines.length) {
+      const line = lines[pos];
+      if (line.trim()) {
+        const spaces = line.match(/^ */)[0].length;
+        if (spaces <= indent) break;
+        base ??= spaces;
+        if (spaces < base) throw Error("invalid block scalar indentation");
       }
-    } else if (/^--(?:no-)?ignore-scripts(?:=|$)/.test(word)) {
-      ignoreScripts = false;
-    } else if (npmValueOptions.has(word)) {
-      if (!options[i + 1]?.startsWith("-")) i++;
-    } else if (word?.startsWith("-") && !word.includes("=") && ["true", "false"].includes(options[i + 1])) {
-      i++;
-    } else if (!word?.startsWith("-")) {
-      positional.push(word);
+      body.push(line);
+      pos++;
     }
+    let value = body.map((line) => line.slice(base ?? 0) + "\n").join("");
+    if (style[0] === ">") {
+      // Fold between ordinary text lines. Indented text keeps its line breaks.
+      value = value.replace(/^([^ \t\n][^\n]*)(\n+)(?=[^\s])/gm, (_, line, breaks) =>
+        line + (breaks.length === 1 ? " " : breaks.slice(1)));
+    }
+    return value.replace(/\n+$/, style.endsWith("-") ? "" : "\n");
   }
-  if (delimiter >= 0) positional.push(...words.slice(delimiter + 1));
-  const [subcommand, script] = positional;
-  if (["install", "i", "add"].includes(subcommand)) {
-    report("use npm ci --ignore-scripts for dependency installs.");
+
+  function block(indent) {
+    const sequence = isItem(peek().text);
+    const result = sequence ? [] : Object.create(null);
+    let line;
+    while ((line = peek()) && line.indent >= indent) {
+      if (line.indent !== indent) throw Error("unexpected indentation");
+      if (isItem(line.text) !== sequence) break;
+      if (sequence && line.text.length > 1) {
+        // Treat a compact sequence entry exactly like its indented child.
+        const offset = line.text.match(/^- +/)[0].length;
+        lines[pos] = " ".repeat(indent + offset) + lines[pos].slice(indent + offset);
+        const child = peek();
+        if (mappingEntry.test(child.text) || isItem(child.text)) {
+          result.push(block(child.indent));
+          continue;
+        }
+        pos++;
+        result.push(/^[|>]-?$/.test(child.text) ? blockScalar(indent, child.text) : inlineValue(child.text));
+        continue;
+      }
+      const entry = sequence ? null : mappingEntry.exec(line.text);
+      if (!sequence && !entry) throw Error("expected a simple YAML mapping key");
+      pos++;
+      const raw = entry?.[2] ?? "";
+      let value = null;
+      if (/^[|>]-?$/.test(raw)) value = blockScalar(indent, raw);
+      else if (raw) value = inlineValue(raw);
+      else {
+        const child = peek();
+        if (child && (child.indent > indent || (!sequence && child.indent === indent && isItem(child.text)))) {
+          value = block(child.indent);
+        }
+      }
+      if (sequence) result.push(value);
+      else put(result, entry[1], value);
+    }
+    return result;
   }
-  if (subcommand === "ci" && !ignoreScripts) {
-    report("npm ci must include an effective --ignore-scripts flag.");
-  }
-  if (["run", "run-script"].includes(subcommand) && /^perf(?::stress)?$/.test(script)) {
-    report("performance harnesses run manually.");
+
+  try {
+    const first = peek();
+    if (!first) throw Error("empty workflow");
+    const workflow = block(first.indent);
+    if (peek()) throw Error("unexpected trailing workflow content");
+    return workflow;
+  } catch (error) {
+    throw Error("line " + Math.min(pos + 1, lines.length) + ": " + error.message);
   }
 }
 
-function checkRun(script, report) {
-  // Actions resolves workflow expressions before passing the script to the shell.
-  if (typeof script !== "string") {
-    report("run must contain a shell script.");
+// Read literal shell words, keeping separators and comments inside quotes as data.
+function* shellCommands(script) {
+  let words = [];
+  let word = "";
+  let started = false;
+  let quote = "";
+  function endWord() {
+    if (started) words.push(word);
+    started = false;
+    word = "";
+  }
+  for (let i = 0; i < script.length; i++) {
+    const c = script[i];
+    if (c === "\\" && quote !== "'") {
+      const next = script[++i];
+      if (next === undefined) throw Error("incomplete shell escape");
+      if (next === "\n") continue;
+      if (quote && !/["\\$\x60]/.test(next)) word += "\\";
+      word += next;
+    } else if (c === quote) {
+      quote = "";
+    } else if (!quote && (c === "'" || c === '"')) {
+      quote = c;
+    } else if (!quote && c === "#" && !started) {
+      while (i + 1 < script.length && script[i + 1] !== "\n") i++;
+      continue;
+    } else if (!quote && /[ \t\n;|&]/.test(c)) {
+      endWord();
+      if (c === " " || c === "\t") continue;
+      if (c === "&" && script[i + 1] !== "&") throw Error("unsupported shell operator");
+      if ((c === "&" || c === "|") && script[i + 1] === c) i++;
+      if (words.length) yield words;
+      words = [];
+      continue;
+    } else {
+      if (quote !== "'" && /[$\x60]/.test(c)) throw Error("run must use literal shell words");
+      if (!quote && /[(){}<>*?\[\]~]/.test(c)) throw Error("unsupported shell syntax");
+      word += c;
+    }
+    started = true;
+  }
+  if (quote) throw Error("unterminated shell quote");
+  endWord();
+  if (words.length) yield words;
+}
+
+const installFlags = new Set(["--ignore-scripts", "--no-audit", "--no-fund", "--offline"]);
+const projectScripts = new Set(["build", "ci:guard", "typecheck"]);
+
+function allowedPackageCommand(words) {
+  const [command, subcommand, ...args] = words;
+  if (/^TZ=[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)*$/.test(command)) {
+    return subcommand === "npm" && args.length === 1 && args[0] === "test";
+  }
+  if (command !== "npm") return false;
+  if (subcommand === "ci") return args.includes("--ignore-scripts") && args.every((flag) => installFlags.has(flag));
+  if (subcommand === "test") return !args.length;
+  return subcommand === "run" && args.length === 1 && projectScripts.has(args[0]);
+}
+
+function checkRun(script, shell, report) {
+  if (typeof script !== "string" || !["bash", "sh"].includes(shell)) {
+    report("run must contain a standard sh or bash script.");
     return;
   }
-  const shell = script.replace(/\$\{\{(?:'(?:''|[^'])*'|[^'}]|}(?!}))*}}/g, "WORKFLOW_EXPRESSION");
-  let tree;
+  // Actions substitutes expressions even inside shell quotes and comments.
+  if (script.includes("${{")) {
+    report("run must use literal workflow commands.");
+    return;
+  }
   try {
-    tree = parseShell(shell);
-  } catch {
-    report("run must contain a parseable shell command.");
-    return;
+    for (const words of shellCommands(script)) {
+      if (words.some((word) => /\b(?:npm|npx|pnpm|yarn)\b/.test(word)) && !allowedPackageCommand(words)) {
+        report("use an approved CI package command (npm ci --ignore-scripts for installs).");
+        return;
+      }
+    }
+  } catch (error) {
+    report(error.message);
   }
-  walk(tree, (node) => {
-    if (node.type === "CallExpr" && node.args) checkPackageCommand(node.args, report);
-  });
 }
 
 function checkUses(uses, inputs, report) {
-  if (typeof uses === "string" && /^(?:\.\/|\.\.\/)/.test(uses)) return;
-  if (typeof uses !== "string" || !/^[^@\s#]+@[\da-f]{40}$/i.test(uses)) {
-    report("external actions and reusable workflows must use a full commit SHA.");
+  if (typeof uses !== "string" || !/^[\w-]+\/[\w.-]+(?:\/[\w.-]+)*@[\da-f]{40}$/i.test(uses)) {
+    report("actions and reusable workflows must use a full commit SHA.");
+    return;
   }
-  if (/^actions\/checkout@/i.test(uses) && ![false, "false"].includes(inputs?.["persist-credentials"])) {
+  if (/^actions\/checkout(?:\/|@)/i.test(uses) && inputs?.["persist-credentials"] !== false) {
     report("checkout must set persist-credentials to false.");
   }
 }
 
-function checkJob(job, report) {
+function checkJob(job, workflowShell, report) {
   if (!isMapping(job)) {
     report("job must be a mapping.");
     return;
   }
   if (Object.hasOwn(job, "permissions")) {
     const permissions = job.permissions;
-    if (permissions !== "read-all" && !(isMapping(permissions) &&
-        Object.values(permissions).every((value) => ["read", "none"].includes(value)))) {
+    if (!isMapping(permissions) || Object.values(permissions).some((value) => !["read", "none"].includes(value))) {
       report("job permissions must be read-only.");
     }
   }
@@ -168,7 +300,7 @@ function checkJob(job, report) {
   }
   if (isMapping(job.strategy) && Object.hasOwn(job.strategy, "matrix")) {
     const limit = job.strategy["max-parallel"];
-    if (!Number.isInteger(limit) || limit < 1) report("matrix strategy must set a positive integer max-parallel.");
+    if (!Number.isSafeInteger(limit) || limit < 1) report("matrix strategy must set a positive integer max-parallel.");
   }
   if (job.steps === undefined) return;
   if (!Array.isArray(job.steps)) {
@@ -182,7 +314,7 @@ function checkJob(job, report) {
       continue;
     }
     if (Object.hasOwn(step, "uses")) checkUses(step.uses, step.with, stepReport);
-    if (Object.hasOwn(step, "run")) checkRun(step.run, stepReport);
+    if (Object.hasOwn(step, "run")) checkRun(step.run, step.shell ?? job.defaults?.run?.shell ?? workflowShell, stepReport);
   }
 }
 
@@ -191,13 +323,16 @@ export function validateWorkflowText(file, text) {
   let workflow;
   try {
     workflow = parseYaml(text);
-  } catch {
-    return [`${file}: workflow must be valid YAML with unique mapping keys.`];
+  } catch (error) {
+    return [`${file}: ${error.message}`];
   }
   if (!isMapping(workflow) || !isMapping(workflow.jobs)) return [`${file}: workflow must define a jobs mapping.`];
 
   const on = workflow.on;
   const events = isMapping(on) ? Object.keys(on) : [].concat(on);
+  if (!events.length || events.some((event) => typeof event !== "string" || !/^[a-z][a-z0-9_]*$/.test(event))) {
+    errors.push(`${file}: on must define literal event names.`);
+  }
   for (const event of ["pull_request_target", "schedule"]) {
     if (events.includes(event)) errors.push(`${file}: ${event} is outside the project CI trigger policy.`);
   }
@@ -206,7 +341,7 @@ export function validateWorkflowText(file, text) {
     errors.push(`${file}: top-level permissions must grant only contents: read.`);
   }
   for (const [name, job] of Object.entries(workflow.jobs)) {
-    checkJob(job, (message) => errors.push(`${file}: job ${name}: ${message}`));
+    checkJob(job, workflow.defaults?.run?.shell ?? "bash", (message) => errors.push(`${file}: job ${name}: ${message}`));
   }
   return errors;
 }
