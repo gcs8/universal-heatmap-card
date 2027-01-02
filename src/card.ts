@@ -29,12 +29,13 @@ import {
   SECTION_MIN_COLUMNS,
   SECTION_MIN_ROWS,
 } from "./layout";
-import { dateTimeFormat, numberFormat } from "./locale";
-import { buildScale, colorForValue, formatValue, legendGradient, parseColor } from "./scale";
+import { numberFormat } from "./locale";
+import { buildScale, formatValue, legendGradient, resolveCellColor } from "./scale";
 import {
   axisLabelsForInterval,
   fiveMinuteElapsedTicks,
   formatBucketDate,
+  formatHourTick,
   formatRowStart,
   monthTickLabels,
   weekdayTickLabels,
@@ -908,6 +909,8 @@ export class UniversalHeatmapCard extends LitElement {
       return;
     }
     this._drawPendingForWidth = false;
+    // Read computed theme tokens before mutating canvas dimensions/styles.
+    const axisColors = this._normalized?.axes.show ? this._readAxisColors() : undefined;
     const width = canvasWidthForContainer(containerWidth);
     const maxCanvasHeight = this._boundedCanvasHeight();
     const layout = this._calculateLayout(width, maxCanvasHeight);
@@ -928,17 +931,34 @@ export class UniversalHeatmapCard extends LitElement {
     canvas.style.width = `${canvasWidth}px`;
     ctx.setTransform(bitmapWidth / canvasWidth, 0, 0, bitmapHeight / height, 0, 0);
     ctx.clearRect(0, 0, canvasWidth, height);
-    this._drawAxes(ctx, layout);
+    this._drawAxes(ctx, layout, axisColors);
 
     const fontSize = this._showTileValues() ? cellValueFontSize(layout.cell) : 0;
+    let defaultFixedFormat: Intl.NumberFormat | undefined;
+    let defaultCompactFormat: Intl.NumberFormat | undefined;
     if (fontSize > 0) {
       ctx.font = `600 ${fontSize}px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.lineJoin = "round";
       ctx.lineWidth = Math.max(1.5, fontSize / 4);
+      const span = Math.abs(this._scale.max - this._scale.min);
+      const fractionDigits = cellValueFractionDigits(span, layout.cell);
+      defaultFixedFormat = this._cellNumberFormat(`fixed:${fractionDigits}`, {
+        maximumFractionDigits: fractionDigits,
+        minimumFractionDigits: fractionDigits,
+      });
+      if (layout.cell < 24) {
+        defaultCompactFormat = this._cellNumberFormat("compact:1", {
+          compactDisplay: "short",
+          maximumFractionDigits: 1,
+          notation: "compact",
+        });
+      }
     }
 
+    const cellColor = { fill: "", darkText: false };
+    let lastFillStyle = "";
     for (const cell of this._placement?.cells ?? []) {
       const bucket = this._buckets[cell.index];
       if (!bucket) {
@@ -949,21 +969,40 @@ export class UniversalHeatmapCard extends LitElement {
       const cellWidth = layout.cell / cell.slots;
       const x = layout.gridX + cell.col * (layout.cell + layout.gap) + cell.slot * cellWidth;
       const y = layout.gridY + cell.row * (layout.cell + layout.gap);
-      const fill = colorForValue(bucket.value, this._scale!);
+      resolveCellColor(bucket.value, this._scale, cellColor);
+      const fill = cellColor.fill;
       const missing = !Number.isFinite(bucket.value);
       if (missing) ctx.globalAlpha = 0.22;
-      ctx.fillStyle = fill;
+      if (lastFillStyle !== fill) {
+        ctx.fillStyle = fill;
+        lastFillStyle = fill;
+      }
       ctx.fillRect(x, y, cellWidth, layout.cell);
       if (missing) ctx.globalAlpha = 1;
 
       if (bucket.quality === "carried") {
-        ctx.fillStyle = "rgba(255, 255, 255, 0.34)";
+        const markerColor = "rgba(255, 255, 255, 0.34)";
+        if (lastFillStyle !== markerColor) {
+          ctx.fillStyle = markerColor;
+          lastFillStyle = markerColor;
+        }
         const markerHeight = Math.min(3, layout.cell);
         ctx.fillRect(x, y + layout.cell - markerHeight, cellWidth, markerHeight);
       }
 
       if (fontSize > 0 && bucket.value !== null) {
-        this._drawCellValue(ctx, bucket.value, layout, x, y, fill, cellWidth);
+        lastFillStyle = this._drawCellValue(
+          ctx,
+          bucket.value,
+          layout,
+          x,
+          y,
+          cellColor.darkText,
+          cellWidth,
+          cell.slots === 1 ? defaultFixedFormat : undefined,
+          cell.slots === 1 ? defaultCompactFormat : undefined,
+          lastFillStyle,
+        );
       }
     }
 
@@ -1045,25 +1084,34 @@ export class UniversalHeatmapCard extends LitElement {
     layout: HeatmapRenderLayout,
     x: number,
     y: number,
-    fill: string,
-    cellWidth = layout.cell,
-  ): void {
-    const label = this._formatCellValue(value, cellWidth);
+    darkText: boolean,
+    cellWidth: number,
+    fixedFormat: Intl.NumberFormat | undefined,
+    compactFormat: Intl.NumberFormat | undefined,
+    lastFillStyle: string,
+  ): string {
+    if (!Number.isFinite(value) || !this._scale) {
+      return lastFillStyle;
+    }
+    const label = fixedFormat
+      ? (Math.abs(value) >= 1000 && compactFormat ? compactFormat : fixedFormat).format(value)
+      : this._formatCellValue(value, cellWidth);
     if (!label) {
-      return;
+      return lastFillStyle;
     }
 
-    const textColor = this._cellTextColor(fill);
-    const outlineColor = textColor === "#111827" ? "rgba(255, 255, 255, 0.26)" : "rgba(0, 0, 0, 0.32)";
+    const textColor = darkText ? "#111827" : "#ffffff";
+    const outlineColor = darkText ? "rgba(255, 255, 255, 0.26)" : "rgba(0, 0, 0, 0.32)";
     const centerX = x + cellWidth / 2;
     const centerY = y + layout.cell / 2 + 0.5;
     const maxWidth = Math.max(4, cellWidth - 2);
 
     // The contrasting outline depends on the fill; adjacent cells often share it.
     if (ctx.strokeStyle !== outlineColor) ctx.strokeStyle = outlineColor;
-    ctx.fillStyle = textColor;
+    if (lastFillStyle !== textColor) ctx.fillStyle = textColor;
     ctx.strokeText(label, centerX, centerY, maxWidth);
     ctx.fillText(label, centerX, centerY, maxWidth);
+    return textColor;
   }
 
   private _formatCellValue(value: number, cell: number): string {
@@ -1105,16 +1153,6 @@ export class UniversalHeatmapCard extends LitElement {
     return format;
   }
 
-  private _cellTextColor(fill: string): "#111827" | "#ffffff" {
-    const rgb = parseColor(fill);
-    if (!rgb) {
-      return "#ffffff";
-    }
-
-    const luminance = (0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b) / 255;
-    return luminance > 0.62 ? "#111827" : "#ffffff";
-  }
-
   private _boundedCanvasHeight(): number | undefined {
     if (!this._shouldBoundToGrid()) {
       return undefined;
@@ -1145,14 +1183,24 @@ export class UniversalHeatmapCard extends LitElement {
     return typeof rows === "number" && Number.isFinite(rows) && rows > 0;
   }
 
-  private _drawAxes(ctx: CanvasRenderingContext2D, layout: HeatmapRenderLayout): void {
+  private _readAxisColors(): { textColor: string; gridLine: string } {
+    const style = getComputedStyle(this);
+    return {
+      textColor: style.getPropertyValue("--secondary-text-color").trim() || "#64748b",
+      gridLine: style.getPropertyValue("--divider-color").trim() || "#d8dee8",
+    };
+  }
+
+  private _drawAxes(
+    ctx: CanvasRenderingContext2D,
+    layout: HeatmapRenderLayout,
+    colors?: { textColor: string; gridLine: string },
+  ): void {
     if (!this._normalized?.axes.show) {
       return;
     }
 
-    const style = getComputedStyle(this);
-    const textColor = style.getPropertyValue("--secondary-text-color").trim() || "#64748b";
-    const gridLine = style.getPropertyValue("--divider-color").trim() || "#d8dee8";
+    const { textColor, gridLine } = colors ?? this._readAxisColors();
 
     ctx.save();
     ctx.font = "11px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
@@ -1498,14 +1546,7 @@ export class UniversalHeatmapCard extends LitElement {
   }
 
   private _formatHour(date: Date): string {
-    const parts = dateTimeFormat(this.hass?.locale?.language, {
-      hour: "numeric",
-    }).formatToParts(date);
-    return parts
-      .filter((part) => part.type === "hour" || part.type === "dayPeriod")
-      .map((part) => part.value.toLowerCase())
-      .join("")
-      .replace(/\s/g, "");
+    return formatHourTick(date, this.hass?.locale?.language);
   }
 
   private _rowLabel(date: Date): string {
