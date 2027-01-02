@@ -48,7 +48,16 @@ export interface GridPlacement {
   cells: GridCell[];
   firstInRow: GridCell[];
   firstInColumn: GridCell[];
-  cellsAt: Map<number, GridCell[]>;
+  cellGrid?: Array<GridCell | GridCell[] | undefined>;
+}
+
+export function gridCellsAt(
+  placement: GridPlacement,
+  row: number,
+  col: number,
+): GridCell | GridCell[] | undefined {
+  const key = row * placement.cols + col;
+  return placement.cellGrid ? placement.cellGrid[key] : placement.cells[key];
 }
 
 /**
@@ -75,20 +84,77 @@ export function placeBucketsOnGrid(
   cols = columnsForInterval(interval, Math.max(1, buckets.length)),
 ): GridPlacement {
   const safeCols = positiveInteger(cols);
+  if (interval !== "hour" && interval !== "day" && interval !== "month") {
+    const count = buckets.length;
+    const cells = new Array<GridCell>(count);
+    const firstInRow: GridCell[] = [];
+    const firstInColumn: GridCell[] = [];
+    const checkRepeated = interval === "5minute";
+    let prevLocal = -Infinity;
+    let nonMonotonic = false;
+
+    for (let index = 0; index < count; index += 1) {
+      const row = Math.floor(index / safeCols);
+      const col = index % safeCols;
+      const cell: GridCell = { index, row, col, slot: 0, slots: 1 };
+      cells[index] = cell;
+      if (col === 0) firstInRow[row] = cell;
+      if (row === 0) firstInColumn[col] = cell;
+      if (checkRepeated && !nonMonotonic) {
+        const start = buckets[index]!.start;
+        const localStart = start.getTime() - start.getTimezoneOffset() * 60_000;
+        if (localStart > prevLocal) prevLocal = localStart;
+        else nonMonotonic = true;
+      }
+    }
+
+    if (nonMonotonic) {
+      const firstByLocalStart = new Map<number, GridCell>();
+      for (let index = 0; index < count; index += 1) {
+        const start = buckets[index]!.start;
+        const cell = cells[index]!;
+        const localStart = start.getTime() - start.getTimezoneOffset() * 60_000;
+        const first = firstByLocalStart.get(localStart);
+        if (first) {
+          first.repeatedLocalStart = true;
+          cell.repeatedLocalStart = true;
+        } else {
+          firstByLocalStart.set(localStart, cell);
+        }
+      }
+    }
+
+    return {
+      rows: count > 0 ? Math.floor((count - 1) / safeCols) + 1 : 1,
+      cols: safeCols,
+      cells,
+      firstInRow,
+      firstInColumn,
+    };
+  }
+
+  const cellGrid: Array<GridCell | GridCell[] | undefined> = [];
+  const isHour = interval === "hour";
   const placement: GridPlacement = {
-    rows: 1, cols: safeCols, cells: [], firstInRow: [], firstInColumn: [], cellsAt: new Map(),
+    rows: 1, cols: safeCols, cells: [], firstInRow: [], firstInColumn: [], cellGrid,
   };
-  function addCell(index: number, row: number, col: number): GridCell {
+  function addCell(index: number, row: number, col: number): void {
     const key = row * safeCols + col;
-    const group = placement.cellsAt.get(key);
-    const cell: GridCell = { index, row, col, slot: interval === "hour" ? group?.length ?? 0 : 0, slots: 1 };
+    const existing = cellGrid[key];
+    let cell: GridCell;
+    if (!existing) {
+      cell = { index, row, col, slot: 0, slots: 1 };
+      cellGrid[key] = cell;
+    } else {
+      const group = Array.isArray(existing) ? existing : (cellGrid[key] = [existing]);
+      cell = { index, row, col, slot: isHour ? group.length : 0, slots: 1 };
+      group.push(cell);
+      if (isHour) for (const item of group) item.slots = group.length;
+    }
     placement.cells.push(cell);
     placement.firstInRow[row] ??= cell;
     placement.firstInColumn[col] ??= cell;
     placement.rows = row + 1;
-    if (group) group.push(cell);
-    else placement.cellsAt.set(key, [cell]);
-    return cell;
   }
 
   if (interval === "day" || interval === "month") {
@@ -96,9 +162,9 @@ export function placeBucketsOnGrid(
     let previousCol = -1;
     let previousYear = Number.NaN;
 
-    buckets.forEach((bucket, index) => {
-      const start = bucket.start;
-      if (!Number.isFinite(start.getTime())) return;
+    for (let index = 0; index < buckets.length; index += 1) {
+      const start = buckets[index]!.start;
+      if (!Number.isFinite(start.getTime())) continue;
       const rawCol = interval === "day" ? (start.getDay() + 6) % 7 : start.getMonth();
       const col = Math.min(safeCols - 1, Math.max(0, rawCol));
       const year = start.getFullYear();
@@ -111,36 +177,17 @@ export function placeBucketsOnGrid(
       previousCol = col;
       previousYear = year;
       addCell(index, row, col);
-    });
+    }
 
-    return placement;
-  }
-
-  if (interval !== "hour") {
-    const firstByLocalStart = interval === "5minute" ? new Map<number, GridCell>() : undefined;
-    buckets.forEach(({ start }, index) => {
-      const cell = addCell(index, Math.floor(index / safeCols), index % safeCols);
-      if (firstByLocalStart) {
-        // Equal local dates and times have equal offset-adjusted timestamps.
-        const localStart = start.getTime() - start.getTimezoneOffset() * 60_000;
-        const first = firstByLocalStart.get(localStart);
-        if (first) {
-          first.repeatedLocalStart = true;
-          cell.repeatedLocalStart = true;
-        } else {
-          firstByLocalStart.set(localStart, cell);
-        }
-      }
-    });
     return placement;
   }
 
   let row = -1;
   let dayKey: number | undefined;
 
-  buckets.forEach((bucket, index) => {
-    const start = bucket.start;
-    if (!Number.isFinite(start.getTime())) return;
+  for (let index = 0; index < buckets.length; index += 1) {
+    const start = buckets[index]!.start;
+    if (!Number.isFinite(start.getTime())) continue;
     const key = localDayKey(start);
     if (key !== dayKey) {
       dayKey = key;
@@ -148,10 +195,6 @@ export function placeBucketsOnGrid(
     }
     const col = Math.min(safeCols - 1, Math.max(0, start.getHours()));
     addCell(index, row, col);
-  });
-
-  for (const group of placement.cellsAt.values()) {
-    for (const cell of group) cell.slots = group.length;
   }
 
   return placement;

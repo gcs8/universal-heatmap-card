@@ -17,9 +17,11 @@ import {
   estimateCardChromeHeight,
   estimateMasonryCardSize,
   fitCanvasColumns,
+  gridCellsAt,
   placeBucketsOnGrid,
   rowLabelWidthForInterval,
   utcOffsetLabel,
+  type GridCell,
   type GridPlacement,
   estimateSectionGridRows,
   sectionSpanHeight,
@@ -41,6 +43,7 @@ import {
   CARD_NAME,
   CARD_TAG,
   CARD_VERSION,
+  type BucketInterval,
   type BucketValue,
   type HassEntity,
   type HeatmapCardConfig,
@@ -140,6 +143,14 @@ export class UniversalHeatmapCard extends LitElement {
   private _loadSeq = 0;
   private _renderLayout?: HeatmapRenderLayout;
   private _placement?: GridPlacement;
+  private _placementKey?: {
+    buckets: BucketValue[];
+    length: number;
+    firstStart?: Date;
+    lastStart?: Date;
+    interval: BucketInterval;
+    cols: number;
+  };
   private _drawPendingForWidth = false;
   private _lastDrawnLocale?: string;
   private _summary?: { buckets: BucketValue[]; scale: ScaleModel; locale?: string; template: ReturnType<typeof html> };
@@ -736,6 +747,7 @@ export class UniversalHeatmapCard extends LitElement {
     this._tooltip = undefined;
     this._renderLayout = undefined;
     this._placement = undefined;
+    this._placementKey = undefined;
     // render() keeps the canvas mounted during loading and failure. Clear
     // the existing bitmap synchronously, not only the reactive text fields.
     this._drawHeatmap();
@@ -882,6 +894,7 @@ export class UniversalHeatmapCard extends LitElement {
       this._drawPendingForWidth = false;
       this._renderLayout = undefined;
       this._placement = undefined;
+      this._placementKey = undefined;
       this._tooltip = undefined;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -970,10 +983,23 @@ export class UniversalHeatmapCard extends LitElement {
 
   private _calculateLayout(width: number, maxHeight?: number): HeatmapRenderLayout {
     const interval = this._normalized?.bucket.interval ?? "day";
-    const count = Math.max(1, this._buckets.length);
+    const buckets = this._buckets;
+    const count = Math.max(1, buckets.length);
     const cols = columnsForInterval(interval, count);
-    const placement = placeBucketsOnGrid(this._buckets, interval, cols);
-    this._placement = placement;
+    const firstStart = buckets[0]?.start;
+    const lastStart = buckets[buckets.length - 1]?.start;
+    const cached = this._placementKey;
+    let placement = this._placement;
+    if (
+      !placement || !cached ||
+      cached.buckets !== buckets || cached.length !== buckets.length ||
+      cached.firstStart !== firstStart || cached.lastStart !== lastStart ||
+      cached.interval !== interval || cached.cols !== cols
+    ) {
+      placement = placeBucketsOnGrid(buckets, interval, cols);
+      this._placement = placement;
+      this._placementKey = { buckets, length: buckets.length, firstStart, lastStart, interval, cols };
+    }
     const fit = fitCanvasColumns({
       width, cols, interval,
       labelWidth: this._shouldShowRowLabels() ? rowLabelWidthForInterval(interval) : 0,
@@ -1213,15 +1239,20 @@ export class UniversalHeatmapCard extends LitElement {
       this._tooltip = undefined;
       return;
     }
-    const columnCells = col < this._renderLayout.cols
-      ? this._placement?.cellsAt.get(row * this._renderLayout.cols + col)
+    const hit = col < this._renderLayout.cols && this._placement
+      ? gridCellsAt(this._placement, row, col)
       : undefined;
-    const slots = columnCells?.[0]?.slots ?? 1;
-    const slot = Math.min(
-      slots - 1,
-      Math.max(0, Math.floor((withinColumn / this._renderLayout.cell) * slots)),
-    );
-    const cell = columnCells?.[slot];
+    let cell: GridCell | undefined;
+    if (Array.isArray(hit)) {
+      const slots = hit[0]?.slots ?? 1;
+      const slot = Math.min(
+        slots - 1,
+        Math.max(0, Math.floor((withinColumn / this._renderLayout.cell) * slots)),
+      );
+      cell = hit[slot];
+    } else {
+      cell = hit;
+    }
     const bucket = cell ? this._buckets[cell.index] : undefined;
 
     if (!cell || !bucket) {
