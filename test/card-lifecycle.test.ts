@@ -142,6 +142,26 @@ describe("card update filtering", () => {
     expect(schedule).toHaveBeenCalled();
   });
 
+  it("keeps deferred off-screen cards idle across unrelated hass updates", () => {
+    vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+    const card = new UniversalHeatmapCard();
+    const state = inside(card);
+    const makeEntity = (id: string, value = "1") => ({ entity_id: id, state: value, attributes: {} });
+    const a = makeEntity("sensor.a");
+    card.setConfig({ entity: "sensor.a", data: { defer_until_visible: true } });
+    state._visibleForLoad = false;
+    const hass = { states: { "sensor.a": a }, callWS: vi.fn() };
+    card.hass = hass;
+    state._requestActiveSeriesLoad();
+    expect(state._deferredLoadPending).toBe(true);
+
+    const schedule = vi.spyOn(card, "requestUpdate");
+    card.hass = { ...hass, states: { ...hass.states, "sensor.other": makeEntity("sensor.other") } };
+    expect(schedule).not.toHaveBeenCalled();
+    card.hass = { ...hass, states: { ...hass.states, "sensor.a": makeEntity("sensor.a", "2") } };
+    expect(schedule).toHaveBeenCalledTimes(1);
+  });
+
   it("revokes an obsolete request when the replacement config arrives without hass", async () => {
     const card = new UniversalHeatmapCard();
     card.hass = { states: {}, callWS: vi.fn() };

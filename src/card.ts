@@ -111,7 +111,7 @@ export class UniversalHeatmapCard extends LitElement {
       previous.formatEntityState !== next.formatEntityState ||
       previous.formatEntityName !== next.formatEntityName ||
       config.entities.some(({ entity }) => getEntityState(previous, entity) !== getEntityState(next, entity)) ||
-      (!this._inFlightKey && !freshOrBackedOff)
+      (!this._inFlightKey && !freshOrBackedOff && !this._deferredLoadPending && !this._disconnected)
     ) {
       this.requestUpdate("hass", previous);
     }
