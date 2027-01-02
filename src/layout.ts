@@ -399,26 +399,60 @@ export function countHourlyGridRows(range: DateRange): number {
     return calendarSpan;
   }
 
-  const cursor = new Date(range.start);
+  const startMs = range.start.getTime();
+  const endMs = range.end.getTime();
+  const cursor = new Date(startMs);
   cursor.setMilliseconds(0);
   cursor.setSeconds(0);
   cursor.setMinutes(0);
-  let previousDay: number | undefined;
-  let rows = 0;
-
-  while (cursor < range.end) {
-    const next = cursor.getTime() + HOUR_MS;
-    if (next > range.start.getTime()) {
-      const day = localDayKey(cursor);
-      if (day !== previousDay) {
-        previousDay = day;
-        rows += 1;
-      }
-    }
-    cursor.setTime(next);
+  let cursorMs = cursor.getTime();
+  while (cursorMs < endMs && cursorMs + HOUR_MS <= startMs) {
+    cursorMs += HOUR_MS;
+  }
+  if (cursorMs >= endMs) {
+    return 1;
   }
 
-  return Math.max(1, rows);
+  cursor.setTime(cursorMs);
+  let prevDay = localCalendarDayTimestamp(cursor);
+  let prevOffset = cursor.getTimezoneOffset();
+  let rows = 1;
+  const strideMs = 21 * HOUR_MS;
+
+  while (cursorMs + strideMs < endMs) {
+    const targetMs = cursorMs + strideMs;
+    cursor.setTime(targetMs);
+    const nextDay = localCalendarDayTimestamp(cursor);
+    const nextOffset = cursor.getTimezoneOffset();
+    const dayDiff = nextDay - prevDay;
+    if (nextOffset === prevOffset && (dayDiff === 0 || dayDiff === DAY_MS)) {
+      if (dayDiff === DAY_MS) rows += 1;
+      cursorMs = targetMs;
+      prevDay = nextDay;
+    } else {
+      for (let t = cursorMs + HOUR_MS; t <= targetMs; t += HOUR_MS) {
+        cursor.setTime(t);
+        const day = localCalendarDayTimestamp(cursor);
+        if (day !== prevDay) {
+          rows += 1;
+          prevDay = day;
+        }
+      }
+      cursorMs = targetMs;
+      prevOffset = nextOffset;
+    }
+  }
+
+  for (let t = cursorMs + HOUR_MS; t < endMs; t += HOUR_MS) {
+    cursor.setTime(t);
+    const day = localCalendarDayTimestamp(cursor);
+    if (day !== prevDay) {
+      rows += 1;
+      prevDay = day;
+    }
+  }
+
+  return rows;
 }
 
 function localDayKey(date: Date): number {
@@ -426,8 +460,12 @@ function localDayKey(date: Date): number {
 }
 
 function localCalendarDayTimestamp(date: Date): number {
+  const year = date.getFullYear();
+  if (year >= 100) {
+    return Date.UTC(year, date.getMonth(), date.getDate());
+  }
   const day = new Date(0);
-  day.setUTCFullYear(date.getFullYear(), date.getMonth(), date.getDate());
+  day.setUTCFullYear(year, date.getMonth(), date.getDate());
   day.setUTCHours(0, 0, 0, 0);
   return day.getTime();
 }
