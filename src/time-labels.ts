@@ -4,6 +4,7 @@ import type { BucketInterval } from "./types";
 const dateOptions = {
   day: { month: "short", day: "numeric", calendar: "gregory" },
   hour: { month: "short", day: "numeric", hour: "numeric", calendar: "gregory" },
+  hourOnly: { hour: "numeric" },
   minute: { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", calendar: "gregory" },
   monthYear: { month: "short", year: "numeric", calendar: "gregory" },
   year: { year: "2-digit", calendar: "gregory" },
@@ -48,6 +49,17 @@ export function formatRowStart(
   if (Number.isNaN(date.getTime())) return "";
   const variant = interval === "month" ? "year" : interval === "5minute" ? "minute" : "day";
   return dateFormat(locale, variant).format(date);
+}
+
+export function formatHourTick(date: Date, locale?: string): string {
+  const parts = dateFormat(locale, "hourOnly").formatToParts(date);
+  let label = "";
+  for (const part of parts) {
+    if (part.type === "hour" || part.type === "dayPeriod") {
+      label += part.value.toLowerCase().replace(/\s/g, "");
+    }
+  }
+  return label;
 }
 
 export function axisLabelsForInterval(interval?: BucketInterval): { x: string; y: string } {

@@ -90,14 +90,17 @@ export function generateBucketWindows(
   maxCells = Infinity,
 ): BucketWindow[] | null {
   const windows: BucketWindow[] = [];
+  const startMs = range.start.getTime();
   let cursor = alignStart(range.start, interval);
+  let cursorMs = cursor.getTime();
 
-  while (cursor < range.end) {
+  while (cursorMs < range.end.getTime()) {
     const next = addInterval(cursor, interval);
-    if (!Number.isFinite(next.getTime()) || next.getTime() <= cursor.getTime()) {
+    const nextMs = next.getTime();
+    if (!Number.isFinite(nextMs) || nextMs <= cursorMs) {
       throw new Error("Bucket windows must advance to a later date.");
     }
-    if (next > range.start) {
+    if (nextMs > startMs) {
       if (windows.length + 1 > maxCells) return null;
       let start = cursor;
       if (
@@ -108,15 +111,16 @@ export function generateBucketWindows(
         // Sub-hour spring-forward (e.g. +30 min): clamp only the first window's
         // start to the transition instant so subsequent windows stay on whole hours.
         const clamped = new Date(
-          cursor.getTime() + (cursor.getTimezoneOffset() - range.start.getTimezoneOffset()) * 60_000,
+          cursorMs + (cursor.getTimezoneOffset() - range.start.getTimezoneOffset()) * 60_000,
         );
-        if (clamped.getTime() <= range.start.getTime() && clamped.getTime() < next.getTime()) {
+        if (clamped.getTime() <= startMs && clamped.getTime() < nextMs) {
           start = clamped;
         }
       }
       windows.push({ start, end: next });
     }
     cursor = next;
+    cursorMs = nextMs;
   }
 
   return windows;

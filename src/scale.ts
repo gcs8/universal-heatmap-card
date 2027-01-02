@@ -9,7 +9,21 @@ const DEFAULT_STOPS: ColorStop[] = [
 
 const FALLBACK_COLOR = "#999999";
 const numberFormats = new Map<string, Intl.NumberFormat>();
-const parsedStops = new WeakMap<ColorStop, { color: string; rgb: Rgb | null }>();
+const parsedStops = new WeakMap<ColorStop, StopColor>();
+
+interface StopColor {
+  color: string;
+  rgb: Rgb | null;
+  canonical: string;
+  darkText: boolean;
+}
+
+export interface CellColor {
+  fill: string;
+  darkText: boolean;
+}
+
+const scratchColor: CellColor = { fill: FALLBACK_COLOR, darkText: false };
 
 export function normalizeScaleConfig(scale: ScaleConfig): ScaleConfig {
   for (const bound of ["min", "max"] as const) {
@@ -82,19 +96,30 @@ export function buildScale(buckets: BucketValue[], options: ScaleConfig): ScaleM
   };
 }
 
-export function colorForValue(value: number | null, scale: ScaleModel): string {
+export function resolveCellColor(
+  value: number | null,
+  scale: ScaleModel,
+  out: CellColor,
+): CellColor {
   if (value === null || !Number.isFinite(value)) {
-    return "#7f7f7f";
+    out.fill = "#7f7f7f";
+    out.darkText = false;
+    return out;
   }
 
   const clipped = valueToSensitiveScaleValue(value, scale);
   const stops = scale.stops;
 
   if (stops.length === 0) {
-    return FALLBACK_COLOR;
+    out.fill = FALLBACK_COLOR;
+    out.darkText = false;
+    return out;
   }
   if (stops.length === 1) {
-    return canonicalColor(stops[0]?.color) ?? FALLBACK_COLOR;
+    const stop = stopColor(stops[0]!);
+    out.fill = stop.canonical;
+    out.darkText = stop.darkText;
+    return out;
   }
 
   for (let index = 0; index < stops.length - 1; index += 1) {
@@ -105,14 +130,36 @@ export function colorForValue(value: number | null, scale: ScaleModel): string {
     }
     if (clipped >= left.value && clipped <= right.value) {
       const t = positionInRange(clipped, left.value, right.value);
-      return interpolateColor(left, right, t);
+      const a = stopColor(left).rgb;
+      const b = stopColor(right).rgb;
+      if (!a || !b || !Number.isFinite(t)) {
+        out.fill = FALLBACK_COLOR;
+        out.darkText = false;
+        return out;
+      }
+      const r = Math.round(a.r + (b.r - a.r) * t);
+      const g = Math.round(a.g + (b.g - a.g) * t);
+      const blue = Math.round(a.b + (b.b - a.b) * t);
+      out.fill = `rgb(${r}, ${g}, ${blue})`;
+      out.darkText = (0.2126 * r + 0.7152 * g + 0.0722 * blue) / 255 > 0.62;
+      return out;
     }
   }
 
-  if (clipped < (stops[0]?.value ?? scale.min)) {
-    return canonicalColor(stops[0]?.color) ?? FALLBACK_COLOR;
+  const edge = clipped < (stops[0]?.value ?? scale.min) ? stops[0] : stops[stops.length - 1];
+  if (!edge) {
+    out.fill = FALLBACK_COLOR;
+    out.darkText = false;
+    return out;
   }
-  return canonicalColor(stops.at(-1)?.color) ?? FALLBACK_COLOR;
+  const stop = stopColor(edge);
+  out.fill = stop.canonical;
+  out.darkText = stop.darkText;
+  return out;
+}
+
+export function colorForValue(value: number | null, scale: ScaleModel): string {
+  return resolveCellColor(value, scale, scratchColor).fill;
 }
 
 export function legendGradient(scale: ScaleModel, samples = 18): string {
@@ -215,7 +262,7 @@ function normalizeStops(
       return { ...stop, value: valueAtPosition(min, max, fraction) };
     }
     if (!invert) {
-      stopRgb(stop);
+      stopColor(stop);
       return stop;
     }
     // Subtract from the nearer endpoint first to avoid overflowing min + max.
@@ -223,7 +270,7 @@ function normalizeStops(
       ? max - (stop.value - min)
       : min + (max - stop.value);
     const mirrored = { ...stop, value };
-    stopRgb(mirrored);
+    stopColor(mirrored);
     return mirrored;
   }).sort((a, b) => a.value - b.value);
 }
@@ -315,25 +362,25 @@ function valueToSensitiveScaleValue(value: number, scale: ScaleModel): number {
   return valueAtPosition(scale.min, scale.max, sensitivePosition);
 }
 
-function stopRgb(stop: ColorStop): Rgb | null {
+function stopColor(stop: ColorStop): StopColor {
   const cached = parsedStops.get(stop);
-  if (cached && cached.color === stop.color) return cached.rgb;
+  if (cached && cached.color === stop.color) return cached;
   const rgb = parseColor(stop.color);
-  parsedStops.set(stop, { color: stop.color, rgb });
-  return rgb;
+  const entry: StopColor = {
+    color: stop.color,
+    rgb,
+    canonical: rgb ? rgbToHex(rgb) : FALLBACK_COLOR,
+    darkText: rgb !== null && (0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b) / 255 > 0.62,
+  };
+  parsedStops.set(stop, entry);
+  return entry;
 }
 
-function interpolateColor(left: ColorStop, right: ColorStop, t: number): string {
-  const a = stopRgb(left);
-  const b = stopRgb(right);
-  if (!a || !b || !Number.isFinite(t)) {
-    return FALLBACK_COLOR;
-  }
-
-  const r = Math.round(a.r + (b.r - a.r) * t);
-  const g = Math.round(a.g + (b.g - a.g) * t);
-  const blue = Math.round(a.b + (b.b - a.b) * t);
-  return `rgb(${r}, ${g}, ${blue})`;
+function rgbToHex(rgb: Rgb): string {
+  const r = rgb.r.toString(16).padStart(2, "0");
+  const g = rgb.g.toString(16).padStart(2, "0");
+  const b = rgb.b.toString(16).padStart(2, "0");
+  return `#${r}${g}${b}`;
 }
 
 interface Rgb {
@@ -365,9 +412,7 @@ export function parseColor(color: unknown): Rgb | null {
 
 function canonicalColor(color: unknown): string | null {
   const rgb = parseColor(color);
-  if (!rgb) return null;
-  const channels = [rgb.r, rgb.g, rgb.b].map((channel) => channel.toString(16).padStart(2, "0"));
-  return `#${channels.join("")}`;
+  return rgb ? rgbToHex(rgb) : null;
 }
 
 function clamp(value: number, min: number, max: number): number {
